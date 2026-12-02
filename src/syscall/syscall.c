@@ -49,6 +49,7 @@
 #include "syscall/abi.h"
 #include "syscall/linux-wire.h"
 #include "syscall/asyncio.h"
+#include "syscall/chown-overlay.h"
 #include "syscall/exec.h"
 #include "syscall/fd.h"
 #include "syscall/fuse.h"
@@ -1880,6 +1881,9 @@ static int64_t sc_memfd_create(guest_t *g,
     int fd = tmpfile_anon("memfd");
     if (fd < 0)
         return linux_errno();
+    struct stat st;
+    if (chown_overlay_creator_differs() && fstat(fd, &st) == 0)
+        chown_overlay_record_creator(&st);
     int gfd = fd_alloc(FD_REGULAR, fd, NULL);
     if (gfd < 0) {
         close(fd);

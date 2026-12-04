@@ -957,6 +957,257 @@ static int wnohang_rounds(bool busy)
     return bad;
 }
 
+/* A child adopted by this subreaper exits while the drain of its reparent
+ * record waits out the drain delay, and the reparent handshakes with six
+ * children of its own keep its host process alive past that delay. A record
+ * applied after the exit would bring the reaped child back as live. Once those
+ * children exit too, WNOHANG waits must reap all six and then report ECHILD.
+ * ROUNDS times.
+ *
+ * Returns the number of rounds without that result within 5 s of the release,
+ * or -1 on a setup failure.
+ */
+static int reaped_rounds(void)
+{
+    const int kids = 6;
+    if (prctl(PR_SET_CHILD_SUBREAPER, 1) != 0 ||
+        signal(SIGCHLD, SIG_DFL) == SIG_ERR)
+        return -1;
+    int bad = 0;
+    for (int round = 0; round < ROUNDS; round++) {
+        int hold[2], gone[2];
+        if (pipe(hold) != 0 || pipe(gone) != 0)
+            return -1;
+        pid_t mid = fork();
+        if (mid == 0) {
+            if (fork() == 0) {
+                char c;
+                close(gone[1]);
+                for (int i = 0; i < kids; i++) {
+                    if (fork() == 0)
+                        hold_until_closed(hold);
+                }
+                while (read(gone[0], &c, 1) < 0 && errno == EINTR)
+                    ;
+                _exit(0);
+            }
+            _exit(0);
+        }
+        close(gone[0]);
+        close(gone[1]);
+        close(hold[0]);
+        if (mid < 0)
+            return -1;
+        for (int i = 0; i < 2; i++) {
+            int st;
+            if (waitpid(-1, &st, 0) <= 0 || !WIFEXITED(st))
+                return -1;
+        }
+        usleep(500 * 1000);
+        close(hold[1]);
+        struct timespec start;
+        clock_gettime(CLOCK_MONOTONIC, &start);
+        pid_t r;
+        int reaped = 0;
+        while ((r = waitpid(-1, NULL, WNOHANG)) >= 0 &&
+               ms_since(&start) < 5000) {
+            if (r == 0)
+                usleep(10 * 1000);
+            else
+                reaped++;
+        }
+        if (r >= 0 || errno != ECHILD || reaped != kids)
+            bad++;
+    }
+    if (prctl(PR_SET_CHILD_SUBREAPER, 0) != 0)
+        return -1;
+    return bad;
+}
+
+/* A child that ignores SIGCHLD forks a grandchild that exits at once, and exits
+ * 100 ms after the grandchild writes a byte just before its _exit, while the
+ * grandchild's record waits out the drain delay, its auto-reap waits out an
+ * auto-reap delay or, under a teardown hold, waits for the grandchild's host
+ * process. The byte keeps the grandchild's start-up out of the 100 ms; EOF
+ * would also wait out the hold. Linux reaps the grandchild at its exit
+ * (do_notify_parent, kernel/signal.c), so this subreaper must find no child to
+ * wait for. ROUNDS times.
+ *
+ * Returns the number of rounds in which a WNOHANG wait did not report ECHILD,
+ * or -1 on a setup failure.
+ */
+static int ignored_rounds(void)
+{
+    if (prctl(PR_SET_CHILD_SUBREAPER, 1) != 0 ||
+        signal(SIGCHLD, SIG_DFL) == SIG_ERR)
+        return -1;
+    int bad = 0;
+    for (int round = 0; round < ROUNDS; round++) {
+        pid_t mid = fork();
+        if (mid == 0) {
+            int ready[2];
+            if (signal(SIGCHLD, SIG_IGN) == SIG_ERR || pipe(ready) != 0)
+                _exit(1);
+            pid_t grand = fork();
+            if (grand == 0) {
+                (void) !write(ready[1], "x", 1);
+                _exit(5);
+            }
+            close(ready[1]);
+            char c;
+            if (grand < 0 || read(ready[0], &c, 1) != 1)
+                _exit(1);
+            usleep(100 * 1000);
+            _exit(0);
+        }
+        int st;
+        if (mid < 0 || waitpid(mid, &st, 0) != mid || !WIFEXITED(st) ||
+            WEXITSTATUS(st) != 0)
+            return -1;
+        usleep(400 * 1000);
+        errno = 0;
+        if (waitpid(-1, &st, WNOHANG) != -1 || errno != ECHILD)
+            bad++;
+    }
+    if (prctl(PR_SET_CHILD_SUBREAPER, 0) != 0)
+        return -1;
+    return bad;
+}
+
+/* A child that ignores SIGCHLD forks a grandchild Y that waits for a byte, then
+ * a grandchild X that exits at once. Under a teardown hold, the drain of X's
+ * record keeps autoreap_lock while its reap waits for X's host process, past
+ * Y's slot. 100 ms later Y exits, and 50 ms after that the child's one WNOHANG
+ * wait for X drains Y's record, finds that lock taken, and the child exits. A
+ * wait for any child would take Y itself. Linux reaps both grandchildren at
+ * their exits (do_notify_parent, kernel/signal.c), so this subreaper must find
+ * no child to wait for. ROUNDS times.
+ *
+ * Returns the number of rounds in which a WNOHANG wait did not report ECHILD,
+ * or -1 on a setup failure.
+ */
+static int busy_rounds(void)
+{
+    if (prctl(PR_SET_CHILD_SUBREAPER, 1) != 0 ||
+        signal(SIGCHLD, SIG_DFL) == SIG_ERR)
+        return -1;
+    int bad = 0;
+    for (int round = 0; round < ROUNDS; round++) {
+        pid_t mid = fork();
+        if (mid == 0) {
+            int go[2], ready[2];
+            char c;
+            if (signal(SIGCHLD, SIG_IGN) == SIG_ERR || pipe(go) != 0 ||
+                pipe(ready) != 0)
+                _exit(1);
+            pid_t y = fork();
+            if (y == 0) {
+                if (read(go[0], &c, 1) != 1)
+                    _exit(1);
+                (void) !write(ready[1], "y", 1);
+                _exit(5);
+            }
+            pid_t x = y < 0 ? -1 : fork();
+            if (x == 0) {
+                (void) !write(ready[1], "x", 1);
+                _exit(6);
+            }
+            close(ready[1]);
+            if (x < 0 || read(ready[0], &c, 1) != 1)
+                _exit(1);
+            usleep(100 * 1000);
+            if (write(go[1], "g", 1) != 1 || read(ready[0], &c, 1) != 1)
+                _exit(1);
+            usleep(50 * 1000);
+            (void) waitpid(x, NULL, WNOHANG);
+            _exit(0);
+        }
+        int st;
+        if (mid < 0 || waitpid(mid, &st, 0) != mid || !WIFEXITED(st) ||
+            WEXITSTATUS(st) != 0)
+            return -1;
+        usleep(400 * 1000);
+        errno = 0;
+        if (waitpid(-1, &st, WNOHANG) != -1 || errno != ECHILD)
+            bad++;
+    }
+    if (prctl(PR_SET_CHILD_SUBREAPER, 0) != 0)
+        return -1;
+    return bad;
+}
+
+/* A child that ignores SIGCHLD forks a grandchild A, and 50 ms after A writes a
+ * byte just before its _exit sets SIG_DFL. Under a drain delay and a teardown
+ * hold, the drain in that rt_sigaction takes A's record while A's host process
+ * still runs and skips A, and the reap that follows the switch takes A. Then a
+ * grandchild B exits under SIG_DFL, the child sees it with WNOWAIT, sets
+ * SIG_IGN again and exits. Linux keeps a child that exited under SIG_DFL
+ * through that switch (do_sigaction, kernel/signal.c, reaps nothing), so this
+ * subreaper must adopt B and no other child. ROUNDS times.
+ *
+ * Returns the number of rounds in which the subreaper's waits did not report
+ * B's status once and then ECHILD, or -1 on a setup failure.
+ */
+static int settled_rounds(void)
+{
+    if (prctl(PR_SET_CHILD_SUBREAPER, 1) != 0 ||
+        signal(SIGCHLD, SIG_DFL) == SIG_ERR)
+        return -1;
+    int bad = 0;
+    for (int round = 0; round < ROUNDS; round++) {
+        pid_t mid = fork();
+        if (mid == 0) {
+            int ready[2];
+            char c;
+            if (signal(SIGCHLD, SIG_IGN) == SIG_ERR || pipe(ready) != 0)
+                _exit(1);
+            pid_t a = fork();
+            if (a == 0) {
+                (void) !write(ready[1], "a", 1);
+                _exit(5);
+            }
+            if (a < 0 || read(ready[0], &c, 1) != 1)
+                _exit(1);
+            usleep(50 * 1000);
+            if (signal(SIGCHLD, SIG_DFL) == SIG_ERR)
+                _exit(1);
+            pid_t b = fork();
+            if (b == 0)
+                _exit(7);
+            siginfo_t si;
+            if (b < 0 || waitid(P_PID, b, &si, WEXITED | WNOWAIT) != 0 ||
+                signal(SIGCHLD, SIG_IGN) == SIG_ERR)
+                _exit(1);
+            _exit(0);
+        }
+        int st;
+        if (mid < 0 || waitpid(mid, &st, 0) != mid || !WIFEXITED(st) ||
+            WEXITSTATUS(st) != 0)
+            return -1;
+        struct timespec start;
+        clock_gettime(CLOCK_MONOTONIC, &start);
+        pid_t r;
+        int adopted = 0, wrong = 0;
+        while ((r = waitpid(-1, &st, WNOHANG)) >= 0 &&
+               ms_since(&start) < 2000) {
+            if (r == 0) {
+                if (adopted)
+                    wrong++;
+                usleep(10 * 1000);
+                continue;
+            }
+            adopted++;
+            if (!WIFEXITED(st) || WEXITSTATUS(st) != 7)
+                wrong++;
+        }
+        if (r >= 0 || errno != ECHILD || adopted != 1 || wrong)
+            bad++;
+    }
+    if (prctl(PR_SET_CHILD_SUBREAPER, 0) != 0)
+        return -1;
+    return bad;
+}
+
 static void report(const char *name, int bad)
 {
     TEST(name);
@@ -1097,6 +1348,26 @@ int main(int argc, char **argv)
             report(w ? "SIGCHLD pending when waitid returns the child"
                      : "SIGCHLD pending when waitpid returns the child",
                    waited_rounds(w == 1));
+            ran = true;
+        }
+        if (argc <= 2 || strcmp(argv[2], "reaped") == 0) {
+            report("no adopted child left after the last one is reaped",
+                   reaped_rounds());
+            ran = true;
+        }
+        if (argc <= 2 || strcmp(argv[2], "ignored") == 0) {
+            report("no adopted child from a parent that ignored SIGCHLD",
+                   ignored_rounds());
+            ran = true;
+        }
+        if (argc <= 2 || strcmp(argv[2], "busy") == 0) {
+            report("no adopted child whose drain found the auto-reap busy",
+                   busy_rounds());
+            ran = true;
+        }
+        if (argc <= 2 || strcmp(argv[2], "settled") == 0) {
+            report("a child that exited under SIG_DFL is adopted after a skip",
+                   settled_rounds());
             ran = true;
         }
         if (!ran) {

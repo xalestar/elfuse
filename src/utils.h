@@ -991,6 +991,16 @@ static inline uint64_t fnv1a64(const void *data, size_t len)
     return h;
 }
 
+/* The leading decimal number of environment variable @name, as microseconds; 0
+ * unless it is from 1 to 999999. Test-only delays read it.
+ */
+static inline useconds_t test_delay_us(const char *name)
+{
+    const char *env = getenv(name);
+    long long n = env ? strtoll(env, NULL, 10) : 0;
+    return (n > 0 && n < 1000000) ? (useconds_t) n : 0;
+}
+
 /* Compiler attribute wrappers.
  *
  * PACKED removes inter-field padding, used for Linux ABI structures whose

@@ -92,6 +92,18 @@ static proc_entry_t *proc_table = proc_table_initial;
 static size_t proc_table_capacity = PROC_TABLE_INITIAL_CAPACITY;
 static pthread_mutex_t pid_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t autoreap_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* drain_autoreap_skips counts the drains whose auto-reap returned before it
+ * took every exited child. drain_autoreap_settled is its value when the last
+ * complete autoreap_children pass took autoreap_lock, and only such a pass
+ * writes it. While the two differ, proc_process_exit reaps again. Relaxed: a
+ * drain adds its skip before it leaves the count that proc_process_exit waits
+ * on under sig_drain_lock, which orders the two for that reader, and a pass
+ * that reads a stale skip count only settles less.
+ */
+static _Atomic uint64_t drain_autoreap_skips;
+static _Atomic uint64_t drain_autoreap_settled;
+
 static pthread_cond_t pid_cond =
     PTHREAD_COND_INITIALIZER; /* Signaled on child exit */
 
@@ -165,6 +177,9 @@ static void proc_notify_reparent(pid_t host_pid,
                                  int64_t target_guest_pid,
                                  int64_t new_ppid);
 static int64_t proc_wait_autoreap_children(int pid, int options);
+static bool wait_drain_autoreaps(const uint64_t *deadline, bool *owed);
+static bool autoreap_children(const uint64_t *deadline);
+static void drain_signal_transport_until(const uint64_t *deadline);
 
 void proc_init(void)
 {
@@ -1685,14 +1700,15 @@ int proc_send_guest_signal(pid_t host_pid, int64_t target_guest_pid, int signum)
     return send_guest_signal(host_pid, target_guest_pid, signum, true);
 }
 
-/* The leading decimal number of environment variable @name, as microseconds; 0
- * unless it is from 1 to 999999. Test-only delays read it.
+/* How long proc_process_exit waits for its children's auto-reaps in all. */
+#define EXIT_AUTOREAP_BUDGET_MS 1000
+
+/* Nanoseconds on CLOCK_MONOTONIC, which a wall-clock step does not move, for
+ * the exit's auto-reap deadline.
  */
-static useconds_t test_delay_us(const char *name)
+static uint64_t monotonic_ns(void)
 {
-    const char *env = getenv(name);
-    long long n = env ? strtoll(env, NULL, 10) : 0;
-    return (n > 0 && n < 1000000) ? (useconds_t) n : 0;
+    return clock_gettime_nsec_np(CLOCK_MONOTONIC);
 }
 
 void proc_process_exit(int wait_status)
@@ -1700,6 +1716,36 @@ void proc_process_exit(int wait_status)
     struct rusage self_rusage;
     bool self_rusage_valid = getrusage(RUSAGE_SELF, &self_rusage) == 0;
     char path[PATH_MAX];
+
+    /* Linux reaps a child that exits under SIG_IGN or SA_NOCLDWAIT at that exit
+     * (do_notify_parent, kernel/signal.c); here the drain of its SIGCHLD record
+     * starts the auto-reap, which waits for the child's host process. So before
+     * the exit is recorded, apply the records still in the transport and wait
+     * for every auto-reap a drain on another thread asked for, or the reparent
+     * below hands the child to the adopter. A drain on a guest syscall reaps
+     * without waiting, so it skips a child whose host process still runs and
+     * returns at once when another reap holds autoreap_lock; when one did and
+     * no complete autoreap_children pass has run since, reap again. The
+     * auto-reap takes every exited child, so one that exited under SIG_DFL
+     * before a sibling's record started it is reaped too, where Linux hands it
+     * to the adopter.
+     *
+     * The drain, the wait and the second reap share one deadline, so a child
+     * host process that is stopped or slow to tear down holds this exit for at
+     * most EXIT_AUTOREAP_BUDGET_MS; a child still unreaped then goes to the
+     * adopter.
+     */
+    uint64_t deadline = monotonic_ns() + EXIT_AUTOREAP_BUDGET_MS * 1000000ULL;
+    drain_signal_transport_until(&deadline);
+    bool owed = false;
+    bool reaped =
+        wait_drain_autoreaps(&deadline, &owed) &&
+        (!owed || !signal_sigchld_autoreap() || autoreap_children(&deadline));
+    if (!reaped)
+        log_warn(
+            "auto-reap still waits for a child host process after %d ms; "
+            "the adopter gets the children it has not taken",
+            EXIT_AUTOREAP_BUDGET_MS);
 
     /* ELFUSE_EXIT_SKIP_REGISTRY=1, a test-only knob, takes the branch below as
      * if the registry could not be opened.
@@ -2371,13 +2417,58 @@ static void proc_account_entry_locked(proc_entry_t *entry)
     }
 }
 
-/* @block false skips an exited child whose host process is still running, as it
- * is through its reparent handshake (proc_notify_reparent), and returns at once
- * when another reap holds autoreap_lock. The skipped child stays as a WNOHANG
- * wait leaves it: lifecycle_import_children has marked it for
- * proc_deferred_reap_poll, and the next wait or fork frees its slot.
+/* A @deadline for autoreap_children that waits for nothing. */
+static const uint64_t autoreap_no_wait;
+
+static bool deadline_passed(const uint64_t *deadline)
+{
+    return monotonic_ns() >= *deadline;
+}
+
+/* Polls at the 2.5 ms step proc_notify_reparent uses, since macOS has no
+ * pthread_mutex_timedlock.
  */
-static void autoreap_children(bool block)
+static bool autoreap_lock_until(const uint64_t *deadline)
+{
+    if (!deadline) {
+        pthread_mutex_lock(&autoreap_lock);
+        return true;
+    }
+    while (pthread_mutex_trylock(&autoreap_lock) != 0) {
+        if (deadline_passed(deadline))
+            return false;
+        usleep(2500);
+    }
+    return true;
+}
+
+static pid_t autoreap_wait4(pid_t host_pid,
+                            struct rusage *ru,
+                            const uint64_t *deadline)
+{
+    int status = 0;
+    for (;;) {
+        pid_t ret = wait4(host_pid, &status, deadline ? WNOHANG : 0, ru);
+        if (ret > 0 || (ret < 0 && errno != EINTR))
+            return ret;
+        if (deadline && deadline_passed(deadline))
+            return 0;
+        if (ret == 0)
+            usleep(2500);
+    }
+}
+
+/* Waits for each exited child's host process, and for another reap holding
+ * autoreap_lock, until @deadline, nanoseconds of monotonic_ns; NULL waits with
+ * no limit, and &autoreap_no_wait skips at once. A child whose host process is
+ * still running then, as it is through its reparent handshake
+ * (proc_notify_reparent), stays as a WNOHANG wait leaves it:
+ * lifecycle_import_children has marked it for proc_deferred_reap_poll, and the
+ * next wait or fork, or the reap in proc_process_exit, frees its slot.
+ *
+ * Returns false when it skipped a child or did not get the lock.
+ */
+static bool autoreap_children(const uint64_t *deadline)
 {
     /* The signal-drain thread and a guest rt_sigaction thread can both enter
      * here while SIGCHLD is transitioning away from an auto-reap disposition.
@@ -2385,10 +2476,11 @@ static void autoreap_children(bool block)
      * so rt_sigaction cannot return while another reaper has consumed the
      * shared lifecycle entry but still exposes the local wait slot.
      */
-    if (block)
-        pthread_mutex_lock(&autoreap_lock);
-    else if (pthread_mutex_trylock(&autoreap_lock) != 0)
-        return;
+    if (!autoreap_lock_until(deadline))
+        return false;
+    uint64_t skips =
+        atomic_load_explicit(&drain_autoreap_skips, memory_order_relaxed);
+    bool complete = true;
 
     /* Adopted descendants may not have a local table slot until their new
      * parent performs a wait. Import them first so an explicit no-zombie
@@ -2425,12 +2517,8 @@ static void autoreap_children(bool block)
             continue;
         }
 
-        int status = 0;
         struct rusage ru;
-        pid_t ret;
-        do {
-            ret = wait4(host_pid, &status, block ? 0 : WNOHANG, &ru);
-        } while (ret < 0 && errno == EINTR);
+        pid_t ret = autoreap_wait4(host_pid, &ru, deadline);
         if (ret == host_pid) {
             proc_children_cpu_add(&ru);
             proc_pidfd_notify_exit(guest_pid);
@@ -2440,15 +2528,23 @@ static void autoreap_children(bool block)
              * still makes this child non-waitable to subsequent guest waits.
              */
             proc_deactivate_slot_if_matches(host_pid, guest_pid);
+        } else if (ret == 0) {
+            complete = false;
         }
     }
 
+    /* A complete pass took every child the drains counted in skips left. */
+    if (complete && atomic_load_explicit(&drain_autoreap_settled,
+                                         memory_order_relaxed) < skips)
+        atomic_store_explicit(&drain_autoreap_settled, skips,
+                              memory_order_relaxed);
     pthread_mutex_unlock(&autoreap_lock);
+    return complete;
 }
 
 void proc_autoreap_exited_children(void)
 {
-    autoreap_children(true);
+    (void) autoreap_children(NULL);
 }
 
 static bool proc_wait_selector_matches(const proc_entry_t *entry,
@@ -3572,6 +3668,17 @@ typedef struct {
  */
 static pthread_mutex_t sig_drain_lock = PTHREAD_MUTEX_INITIALIZER;
 
+/* Auto-reaps that a drain's records asked for and that have not returned, under
+ * sig_drain_lock. A drain counts its own before it releases the lock, so a
+ * child whose record another thread has taken but not yet reaped is still
+ * counted when proc_process_exit waits. Once that wait begins,
+ * drain_autoreaps_uncounted is set and later drains are not counted, so worker
+ * threads that keep draining cannot hold the count above zero.
+ */
+static unsigned drain_autoreaps;
+static bool drain_autoreaps_uncounted;
+static pthread_cond_t drain_autoreaps_done = PTHREAD_COND_INITIALIZER;
+
 /* Parse a signal record ("namespace target_guest_pid signum") or a reparent
  * control record ("R namespace target_guest_pid new_ppid"). Both are accepted
  * only when namespace and target identity match this process.
@@ -3713,18 +3820,73 @@ static bool drain_signal_transport_locked(void)
     return ctx.autoreap;
 }
 
-void proc_drain_signal_transport(bool may_block)
+/* proc_drain_signal_transport with the auto-reap waiting until @deadline, as
+ * autoreap_children takes it.
+ */
+static void drain_signal_transport_until(const uint64_t *deadline)
 {
     pthread_mutex_lock(&sig_drain_lock);
     bool autoreap = drain_signal_transport_locked();
+    bool counted = autoreap && !drain_autoreaps_uncounted;
+    if (counted)
+        drain_autoreaps++;
     pthread_mutex_unlock(&sig_drain_lock);
+    if (!autoreap)
+        return;
+
+    /* ELFUSE_AUTOREAP_DELAY_US=N, a test-only knob, holds the drain N
+     * microseconds between its unlock and the auto-reap.
+     */
+    useconds_t us = test_delay_us("ELFUSE_AUTOREAP_DELAY_US");
+    if (us)
+        usleep(us);
 
     /* After the unlock, because a blocking reap waits for each exited child's
      * host process, up to 50 ms per live child that child hands to its adopter,
      * and a drain on a guest syscall takes sig_drain_lock.
      */
-    if (autoreap && signal_sigchld_autoreap())
-        autoreap_children(may_block);
+    if (signal_sigchld_autoreap() && !autoreap_children(deadline))
+        atomic_fetch_add_explicit(&drain_autoreap_skips, 1,
+                                  memory_order_relaxed);
+    if (!counted)
+        return;
+
+    pthread_mutex_lock(&sig_drain_lock);
+    if (--drain_autoreaps == 0)
+        pthread_cond_broadcast(&drain_autoreaps_done);
+    pthread_mutex_unlock(&sig_drain_lock);
+}
+
+void proc_drain_signal_transport(bool may_block)
+{
+    drain_signal_transport_until(may_block ? NULL : &autoreap_no_wait);
+}
+
+/* Stop counting drains, then wait until @deadline for every auto-reap counted
+ * before. Takes sig_drain_lock; call with no lock held.
+ *
+ * Returns false when one is still running at @deadline. Otherwise sets *owed to
+ * whether one of them left an exited child that no complete autoreap_children
+ * pass has taken since.
+ */
+static bool wait_drain_autoreaps(const uint64_t *deadline, bool *owed)
+{
+    pthread_mutex_lock(&sig_drain_lock);
+    drain_autoreaps_uncounted = true;
+    for (uint64_t now; drain_autoreaps && (now = monotonic_ns()) < *deadline;) {
+        uint64_t left = *deadline - now;
+        struct timespec rel = {
+            .tv_sec = (time_t) (left / 1000000000),
+            .tv_nsec = (long) (left % 1000000000),
+        };
+        pthread_cond_timedwait_relative_np(&drain_autoreaps_done,
+                                           &sig_drain_lock, &rel);
+    }
+    bool done = drain_autoreaps == 0;
+    pthread_mutex_unlock(&sig_drain_lock);
+    *owed = atomic_load_explicit(&drain_autoreap_skips, memory_order_relaxed) !=
+            atomic_load_explicit(&drain_autoreap_settled, memory_order_relaxed);
+    return done;
 }
 
 static void drain_external_guest_signal(void)

@@ -792,11 +792,25 @@ run_unit_tests()
     # timeout on elfuse.
     local late_case exit_case
     for late_case in none resethand thread vm adopted ign dfl unblock kill \
-        killdfl killchild waitpid waitid wnohang wnohangbusy; do
+        killdfl killchild waitpid waitid wnohang wnohangbusy reaped ignored \
+        busy settled; do
         ELFUSE_SIGNAL_DRAIN_DELAY_US=250000 \
             test_check "$runner" "test-sigchld-after-wait late $late_case" \
             " - PASS" "$bindir/test-sigchld-after-wait" late "$late_case"
     done
+    ELFUSE_TEARDOWN_DELAY_US=300000 \
+        test_check "$runner" "test-sigchld-after-wait late ignored, teardown hold" \
+        " - PASS" "$bindir/test-sigchld-after-wait" late ignored
+    ELFUSE_AUTOREAP_DELAY_US=300000 \
+        test_check "$runner" "test-sigchld-after-wait late ignored, auto-reap delay" \
+        " - PASS" "$bindir/test-sigchld-after-wait" late ignored
+    ELFUSE_TEARDOWN_DELAY_US=300000 \
+        test_check "$runner" "test-sigchld-after-wait late busy, teardown hold" \
+        " - PASS" "$bindir/test-sigchld-after-wait" late busy
+    ELFUSE_SIGNAL_DRAIN_DELAY_US=250000 ELFUSE_TEARDOWN_DELAY_US=300000 \
+        test_check "$runner" \
+        "test-sigchld-after-wait late settled, drain delay and teardown hold" \
+        " - PASS" "$bindir/test-sigchld-after-wait" late settled
     for exit_case in ign dfl unblock; do
         ELFUSE_SIGCHLD_DECIDE_DELAY_US=300000 \
             test_check "$runner" "test-sigchld-after-wait exiting $exit_case" \
@@ -1631,12 +1645,14 @@ run_suite()
 # respelling of a path to the answer its canonical spelling gets. No fixture,
 # not in either skip list. 255 and 230, observed here at 297 and 275.
 #
-# Both went up by twenty for test-sigchld-after-wait, its fifteen late cases,
-# its three exiting cases and its fallback case, run one per call. No fixture,
-# not in either skip list. 275 and 250, observed here at 338 and 312.
+# Both went up by twenty-eight for test-sigchld-after-wait: its plain run, its
+# nineteen late cases, the ignored case again under a teardown hold and under an
+# auto-reap delay, the busy case under a teardown hold, the settled case under a
+# drain delay and a teardown hold, its three exiting cases and its fallback
+# case, run one per call. No fixture, not in either skip list. 283 and 258.
 EXPECTED_BASELINES=(
-    "elfuse-aarch64|275|0"
-    "qemu-aarch64|250|0"
+    "elfuse-aarch64|283|0"
+    "qemu-aarch64|258|0"
     "elfuse-x86_64:apple-m1-m2|79|0"
     "elfuse-x86_64:apple-m3-plus|79|0"
     "elfuse-x86_64:apple-unknown|79|0"

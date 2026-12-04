@@ -100,7 +100,8 @@
  *                                     pidfd_lock
  *   lifecycle registry lock (syscall/proc.c): a flock; holds pid_lock
  *                                     beneath it through
- *                                     lifecycle_import_children.
+ *                                     lifecycle_import_children and in
+ *                                     proc_process_exit's reparent loop.
  *                                     proc_process_exit holds it while it
  *                                     appends to the parent's and the
  *                                     adopter's transport, so a transport

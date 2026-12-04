@@ -681,6 +681,7 @@ environment hook, with no effect at all when unset:
 | `ELFUSE_USBDEV_PUBLISH_DELAY_US=N` | widens the window between `fd_alloc` publishing a usbdevfs fd and the side table binding it, where a close finds no entry | `test-usbdev-faults` |
 | `ELFUSE_USBDEV_RETIRE_DELAY_US=N` | widens the window between the side table binding a usbdevfs fd and the open's recheck, where a close can reap the entry and a sibling open can take its slot | `test-usbdev-faults` |
 | `ELFUSE_USBDEV_REAP_DELAY_US=N` | widens the window between the fd-table snapshot a `REAPURB` pass takes and the side-table entry it settles readiness on, where a close and reopen can swap the description underneath it | `test-usbdev-faults` |
+| `ELFUSE_WAIT_CONSUME_DELAY_US=N` | holds a `waitpid` N microseconds between releasing the child's wait slot and removing its lifecycle registry entry, N parsed as for `ELFUSE_SIGNAL_DRAIN_DELAY_US` | `test-sigchld-wait-taken` |
 
 `ELFUSE_USB_FIXTURE` is the same shape pointing at enumeration rather than
 failure: it stands a deterministic synthetic USB tree up in place of whatever
@@ -711,6 +712,7 @@ The lanes these drive:
 | `test-sigchld-autoreap-pending` | the same when the child exited after a drain on another of its threads took the grandchild's record but before that drain started the auto-reap |
 | `test-sigchld-autoreap-busy` | the same when the child's `WNOHANG` wait for another child drained the grandchild's record while a reap of that other child held the auto-reap lock |
 | `test-sigchld-autoreap-settled` | a subreaper adopts a grandchild that exited under `SIG_DFL` before its parent set `SIG_IGN` again and exited, when an earlier drain in that parent skipped another grandchild whose host process still ran and the reap at the switch to `SIG_DFL` then took it |
+| `test-sigchld-wait-taken` | a grandchild that a thread of its child has already reaped with `waitpid` is not reported again, neither to the child's own WNOHANG poll nor to the subreaper, when the child polls, forks a second grandchild into the freed slot and exits before that wait removes the grandchild's lifecycle registry entry |
 | `test-usbdev-faults` | an interface number wider than the table that indexes it, each open-time failure reported as itself, a close inside the fd publish window leaking nothing, and a reap that answers for the description it snapshotted rather than the fd number |
 | `test-usbdev-ioctl-departed` | every usbdevfs ioctl this layer names, on a device that has gone: the return, the `errno`, the stamp on the fd that asked and the stamp on a peer fd, against the Linux answer recorded for that request |
 

@@ -430,6 +430,12 @@ typedef struct {
      * only for host_waitable children; see proc_deferred_reap_poll().
      */
     bool host_reap_pending;
+
+    /* A wait or auto-reap has released the slot and not yet consumed the
+     * child's lifecycle registry entry. Keeps the slot from a fork until it
+     * has; see proc_release_slot_locked.
+     */
+    bool consume_pending;
     struct rusage rusage;
 } proc_entry_t;
 

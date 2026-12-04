@@ -54,6 +54,7 @@ ELFUSE_HOST_NOFILE_MIN ?= $(shell bash "$(CURDIR)/tests/test-config.sh" --host-n
         test-fstatfs-fd-identity test-fuse-open-lock test-sigchld-late-drain \
         test-sigchld-autoreap-exit test-sigchld-autoreap-pending \
         test-sigchld-autoreap-busy test-sigchld-autoreap-settled \
+        test-sigchld-wait-taken \
         test-sigchld-exit-race test-sigchld-exit-fallback \
         test-dir-union-alias test-dir-primary-read-error \
         test-getdents64-small-buf \
@@ -315,6 +316,7 @@ $(call run-lane,test-sigchld-autoreap-exit,a parent that ignores SIGCHLD waits f
 $(call run-lane,test-sigchld-autoreap-pending,a parent that ignores SIGCHLD waits at exit for an auto-reap not yet started)
 $(call run-lane,test-sigchld-autoreap-busy,a parent that ignores SIGCHLD reaps at exit a child its drain could not)
 $(call run-lane,test-sigchld-autoreap-settled,an exit reaps no child once a blocking reap has taken the one a drain skipped)
+$(call run-lane,test-sigchld-wait-taken,an exit does not hand on a child that a thread's wait has taken)
 $(call run-lane,test-sigchld-exit-race,SIG_IGN or SIG_DFL during an exit drops its SIGCHLD)
 $(call run-lane,test-sigchld-exit-fallback,an exit without the registry decides its SIGCHLD)
 $(call run-lane,test-dir-union-alias,a dup shares one listing position and one union)
@@ -2159,6 +2161,13 @@ test-sigchld-autoreap-busy: $(ELFUSE_BIN) $(TEST_DIR)/test-sigchld-after-wait
 test-sigchld-autoreap-settled: $(ELFUSE_BIN) $(TEST_DIR)/test-sigchld-after-wait
 	ELFUSE_SIGNAL_DRAIN_DELAY_US=250000 ELFUSE_TEARDOWN_DELAY_US=300000 \
 		$(ELFUSE_BIN) $(TEST_DIR)/test-sigchld-after-wait late settled
+## An exit does not hand the adopter a child that a thread's wait has taken
+# ELFUSE_WAIT_CONSUME_DELAY_US holds the thread's wait 900 ms between releasing
+# the grandchild's slot and consuming its registry entry, so the child's poll,
+# fork and exit, from 300 ms after the grandchild's last write, land in between.
+test-sigchld-wait-taken: $(ELFUSE_BIN) $(TEST_DIR)/test-sigchld-after-wait
+	ELFUSE_WAIT_CONSUME_DELAY_US=900000 \
+		$(ELFUSE_BIN) $(TEST_DIR)/test-sigchld-after-wait taken
 ## SIG_IGN or SIG_DFL during a child's exit drops the SIGCHLD of that exit
 # ELFUSE_SIGCHLD_DECIDE_DELAY_US holds the exiting child between reading the
 # parent's flag file and appending its record, so the test's action change,

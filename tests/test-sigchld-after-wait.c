@@ -13,6 +13,9 @@
  * elfuse, which keeps the child's record undrained when the parent acts, or
  * keeps a reparent handshake from being acknowledged.
  *
+ * "taken" needs ELFUSE_WAIT_CONSUME_DELAY_US on elfuse, which holds a wait
+ * between taking the child and removing its lifecycle registry entry.
+ *
  * "exiting [case]" changes the action while a child is exiting with SIGCHLD
  * blocked; on elfuse it needs ELFUSE_SIGCHLD_DECIDE_DELAY_US, so the child has
  * read the parent's flag file but not yet appended its record.
@@ -1208,6 +1211,88 @@ static int settled_rounds(void)
     return bad;
 }
 
+static void *wait_for_child(void *arg)
+{
+    (void) waitpid((pid_t) (intptr_t) arg, NULL, 0);
+    return NULL;
+}
+
+/* A child forks a grandchild X that writes a byte just before its _exit, and
+ * starts a thread that waits for X. 300 ms after the byte, past the 100 ms poll
+ * of a blocking wait on elfuse, it polls with WNOHANG, which must find no
+ * child, forks a grandchild Y that exits 9 at once, and exits. Under a longer
+ * delay between the wait's slot release and its registry consume, all three
+ * land in between: the poll finishes X's host reap on elfuse, so Y can take X's
+ * slot. The thread's wait has taken X, so this subreaper must reap Y and
+ * nothing else. ROUNDS times.
+ *
+ * Returns the number of rounds in which the poll found a child or the subreaper
+ * did not reap exactly Y, or -1 on a setup failure.
+ */
+static int taken_rounds(void)
+{
+    if (prctl(PR_SET_CHILD_SUBREAPER, 1) != 0 ||
+        signal(SIGCHLD, SIG_DFL) == SIG_ERR)
+        return -1;
+    int bad = 0;
+    for (int round = 0; round < ROUNDS; round++) {
+        pid_t mid = fork();
+        if (mid == 0) {
+            int ready[2];
+            char c;
+            pthread_t t;
+            if (pipe(ready) != 0)
+                _exit(1);
+            pid_t x = fork();
+            if (x == 0) {
+                (void) !write(ready[1], "x", 1);
+                _exit(5);
+            }
+            if (x < 0 ||
+                pthread_create(&t, NULL, wait_for_child,
+                               (void *) (intptr_t) x) != 0 ||
+                read(ready[0], &c, 1) != 1)
+                _exit(1);
+            usleep(300 * 1000);
+            errno = 0;
+            if (waitpid(-1, NULL, WNOHANG) != -1 || errno != ECHILD)
+                _exit(3);
+            pid_t y = fork();
+            if (y == 0)
+                _exit(9);
+            if (y < 0)
+                _exit(1);
+            usleep(50 * 1000);
+            _exit(0);
+        }
+        int st;
+        if (mid < 0 || waitpid(mid, &st, 0) != mid || !WIFEXITED(st) ||
+            (WEXITSTATUS(st) != 0 && WEXITSTATUS(st) != 3))
+            return -1;
+        bool poll_found = WEXITSTATUS(st) == 3;
+        struct timespec start;
+        clock_gettime(CLOCK_MONOTONIC, &start);
+        pid_t r;
+        int y_reaped = 0, other = 0;
+        while ((r = waitpid(-1, &st, WNOHANG)) >= 0 &&
+               ms_since(&start) < 2000) {
+            if (r == 0) {
+                usleep(10 * 1000);
+                continue;
+            }
+            if (WIFEXITED(st) && WEXITSTATUS(st) == 9)
+                y_reaped++;
+            else
+                other++;
+        }
+        if (poll_found || r >= 0 || errno != ECHILD || y_reaped != 1 || other)
+            bad++;
+    }
+    if (prctl(PR_SET_CHILD_SUBREAPER, 0) != 0)
+        return -1;
+    return bad;
+}
+
 static void report(const char *name, int bad)
 {
     TEST(name);
@@ -1298,6 +1383,12 @@ int main(int argc, char **argv)
         report("no SIGCHLD from an exit under SIG_IGN without the registry",
                fallback_rounds());
         SUMMARY("test-sigchld-after-wait fallback");
+        return fails ? 1 : 0;
+    }
+    if (argc > 1 && strcmp(argv[1], "taken") == 0) {
+        report("no adopted child that a thread's wait has taken",
+               taken_rounds());
+        SUMMARY("test-sigchld-after-wait taken");
         return fails ? 1 : 0;
     }
     if (argc > 1 && strcmp(argv[1], "late") == 0) {

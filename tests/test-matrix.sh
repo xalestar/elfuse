@@ -811,6 +811,9 @@ run_unit_tests()
         test_check "$runner" \
         "test-sigchld-after-wait late settled, drain delay and teardown hold" \
         " - PASS" "$bindir/test-sigchld-after-wait" late settled
+    ELFUSE_WAIT_CONSUME_DELAY_US=900000 \
+        test_check "$runner" "test-sigchld-after-wait taken, wait consume delay" \
+        " - PASS" "$bindir/test-sigchld-after-wait" taken
     for exit_case in ign dfl unblock; do
         ELFUSE_SIGCHLD_DECIDE_DELAY_US=300000 \
             test_check "$runner" "test-sigchld-after-wait exiting $exit_case" \
@@ -1645,14 +1648,15 @@ run_suite()
 # respelling of a path to the answer its canonical spelling gets. No fixture,
 # not in either skip list. 255 and 230, observed here at 297 and 275.
 #
-# Both went up by twenty-eight for test-sigchld-after-wait: its plain run, its
+# Both went up by twenty-nine for test-sigchld-after-wait: its plain run, its
 # nineteen late cases, the ignored case again under a teardown hold and under an
 # auto-reap delay, the busy case under a teardown hold, the settled case under a
-# drain delay and a teardown hold, its three exiting cases and its fallback
-# case, run one per call. No fixture, not in either skip list. 283 and 258.
+# drain delay and a teardown hold, its taken case under a wait consume delay,
+# its three exiting cases and its fallback case, run one per call. No fixture,
+# not in either skip list. 284 and 259.
 EXPECTED_BASELINES=(
-    "elfuse-aarch64|283|0"
-    "qemu-aarch64|258|0"
+    "elfuse-aarch64|284|0"
+    "qemu-aarch64|259|0"
     "elfuse-x86_64:apple-m1-m2|79|0"
     "elfuse-x86_64:apple-m3-plus|79|0"
     "elfuse-x86_64:apple-unknown|79|0"

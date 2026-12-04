@@ -168,6 +168,7 @@ static bool lifecycle_query_exit(int64_t guest_pid,
                                  struct rusage *rusage,
                                  bool *rusage_valid);
 static void lifecycle_consume(int64_t guest_pid);
+static void lifecycle_cancel(int64_t guest_pid);
 static void lifecycle_ack_reparent(int64_t guest_pid, int64_t ppid);
 static bool lifecycle_reparent_complete(int64_t guest_pid, int64_t ppid);
 static int proc_send_reparent(pid_t host_pid,
@@ -288,7 +289,7 @@ static proc_entry_t *proc_find_free_entry(void)
          * exit.
          */
         if (proc_table[i].active || proc_table[i].reserved ||
-            proc_table[i].host_reap_pending)
+            proc_table[i].host_reap_pending || proc_table[i].consume_pending)
             any_live = true;
         else if (!free_entry)
             free_entry = &proc_table[i];
@@ -365,6 +366,48 @@ static proc_entry_t *proc_find_guest_entry(int64_t guest_pid_val)
             return &proc_table[i];
     }
     return NULL;
+}
+
+/* Hides @entry from waits and returns its guest PID for proc_consume_released,
+ * which the caller calls after it drops pid_lock. consume_pending keeps the
+ * slot from a fork until then, so proc_process_exit can still tell that this
+ * process has taken the child.
+ */
+static int64_t proc_release_slot_locked(proc_entry_t *entry)
+{
+    entry->active = false;
+    entry->consume_pending = true;
+    return entry->guest_pid;
+}
+
+/* Consumes @guest_pid_val's registry entry, then frees the slot that
+ * proc_release_slot_locked kept. Call with no lock held.
+ */
+static void proc_consume_released(int64_t guest_pid_val)
+{
+    lifecycle_consume(guest_pid_val);
+    pthread_mutex_lock(&pid_lock);
+    for (size_t i = 0; i < proc_table_capacity; i++) {
+        if (proc_table[i].consume_pending &&
+            proc_table[i].guest_pid == guest_pid_val) {
+            proc_table[i].consume_pending = false;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&pid_lock);
+}
+
+/* Whether a wait or auto-reap here has taken @guest_pid_val and not yet
+ * consumed its registry entry. Caller holds pid_lock.
+ */
+static bool proc_consume_pending_locked(int64_t guest_pid_val)
+{
+    for (size_t i = 0; i < proc_table_capacity; i++) {
+        if (proc_table[i].consume_pending &&
+            proc_table[i].guest_pid == guest_pid_val)
+            return true;
+    }
+    return false;
 }
 
 static proc_entry_t *proc_find_reserved_guest_entry(int64_t guest_pid_val)
@@ -578,7 +621,7 @@ void proc_cancel_child(int64_t guest_pid_val)
         memset(entry, 0, sizeof(*entry));
     pthread_cond_broadcast(&pid_cond);
     pthread_mutex_unlock(&pid_lock);
-    lifecycle_consume(guest_pid_val);
+    lifecycle_cancel(guest_pid_val);
 }
 
 void proc_mark_child_exited(pid_t host_pid, int status)
@@ -941,13 +984,40 @@ static void lifecycle_unlock_close(int fd)
     close(fd);
 }
 
+/* Set by proc_process_exit, under the registry flock, once it has saved this
+ * process's exit record. From then on the adopter owns this process's entries,
+ * and a write from a thread still running here could only undo the handoff: a
+ * publish would bring the reaped pid back as live, a consume would delete a
+ * child the adopter waits for, and a save cut short by the process exit would
+ * leave the registry empty. The store releases and lifecycle_open_for_update
+ * acquires.
+ */
+static _Atomic bool lifecycle_exit_recorded;
+
+/* lifecycle_open_locked for a write on this process's behalf; -1 once its exit
+ * record is saved. lifecycle_publish_child and lifecycle_cancel keep the plain
+ * open: they finish or undo a fork that the exit has already handed to the
+ * adopter. A worker still in one of them when thread_join_workers gives up on
+ * it can still have its save cut short by the process exit.
+ */
+static int lifecycle_open_for_update(char *path, size_t path_size)
+{
+    int fd = lifecycle_open_locked(path, path_size);
+    if (fd >= 0 &&
+        atomic_load_explicit(&lifecycle_exit_recorded, memory_order_acquire)) {
+        lifecycle_unlock_close(fd);
+        return -1;
+    }
+    return fd;
+}
+
 static int lifecycle_reserve_child(int64_t guest_pid,
                                    int64_t ppid,
                                    int64_t pgid)
 {
     int result = -1;
     char path[PATH_MAX];
-    int fd = lifecycle_open_locked(path, sizeof(path));
+    int fd = lifecycle_open_for_update(path, sizeof(path));
     if (fd < 0)
         return -1;
     lifecycle_registry_t *registry = lifecycle_load_locked(fd);
@@ -1005,7 +1075,7 @@ static int lifecycle_publish_child(pid_t host_pid,
 static void lifecycle_publish_self(void)
 {
     char path[PATH_MAX];
-    int fd = lifecycle_open_locked(path, sizeof(path));
+    int fd = lifecycle_open_for_update(path, sizeof(path));
     if (fd < 0)
         return;
     lifecycle_registry_t *registry = lifecycle_load_locked(fd);
@@ -1035,7 +1105,7 @@ static void lifecycle_publish_self(void)
 static void lifecycle_update_pgid(int64_t guest_pid, int64_t pgid)
 {
     char path[PATH_MAX];
-    int fd = lifecycle_open_locked(path, sizeof(path));
+    int fd = lifecycle_open_for_update(path, sizeof(path));
     if (fd < 0)
         return;
     lifecycle_registry_t *registry = lifecycle_load_locked(fd);
@@ -1092,12 +1162,8 @@ static int lifecycle_guest_terminal_status(int64_t guest_pid, int host_status)
     return host_status;
 }
 
-static void lifecycle_consume(int64_t guest_pid)
+static void lifecycle_remove_close(int fd, int64_t guest_pid)
 {
-    char path[PATH_MAX];
-    int fd = lifecycle_open_locked(path, sizeof(path));
-    if (fd < 0)
-        return;
     lifecycle_registry_t *registry = lifecycle_load_locked(fd);
     if (registry) {
         for (uint32_t i = 0; i < registry->count; i++) {
@@ -1113,10 +1179,32 @@ static void lifecycle_consume(int64_t guest_pid)
     lifecycle_unlock_close(fd);
 }
 
-static void lifecycle_ack_reparent(int64_t guest_pid, int64_t ppid)
+static void lifecycle_consume(int64_t guest_pid)
+{
+    char path[PATH_MAX];
+    int fd = lifecycle_open_for_update(path, sizeof(path));
+    if (fd >= 0)
+        lifecycle_remove_close(fd, guest_pid);
+}
+
+/* lifecycle_consume for a fork that failed after its reservation, even once the
+ * exit record has handed the child to the adopter. Before proc_register_child
+ * the guest cannot see that child, so its entry goes as if the fork never ran.
+ * A failure after it, in clone_create_pidfd or the admission write in
+ * forkipc.c, removes a child that an adopter may already hold and wait for.
+ */
+static void lifecycle_cancel(int64_t guest_pid)
 {
     char path[PATH_MAX];
     int fd = lifecycle_open_locked(path, sizeof(path));
+    if (fd >= 0)
+        lifecycle_remove_close(fd, guest_pid);
+}
+
+static void lifecycle_ack_reparent(int64_t guest_pid, int64_t ppid)
+{
+    char path[PATH_MAX];
+    int fd = lifecycle_open_for_update(path, sizeof(path));
     if (fd < 0)
         return;
     lifecycle_registry_t *registry = lifecycle_load_locked(fd);
@@ -1205,6 +1293,12 @@ static void proc_register_adopted_local(const lifecycle_entry_t *source)
         pthread_mutex_unlock(&pid_lock);
         if (source->exited)
             proc_pidfd_notify_exit(source->guest_pid);
+        return;
+    }
+
+    /* A wait here has taken this child and not yet consumed its entry. */
+    if (proc_consume_pending_locked(source->guest_pid)) {
+        pthread_mutex_unlock(&pid_lock);
         return;
     }
 
@@ -1822,16 +1916,34 @@ void proc_process_exit(int wait_status)
     lifecycle_entry_t *reparented =
         calloc(registry->count ? registry->count : 1, sizeof(*reparented));
     uint32_t nreparented = 0;
-    if (adopter_pid > 0 && reparented) {
-        for (uint32_t i = 0; i < registry->count; i++) {
-            lifecycle_entry_t *child = &registry->entries[i];
-            if (child->guest_pid == self_pid || child->ppid != self_pid)
-                continue;
+
+    /* A wait or auto-reap on a worker thread releases the child's slot under
+     * pid_lock and consumes its entry after the unlock, which this record makes
+     * refuse. A child it has taken is removed here instead, adopter or not, or
+     * the adopter would report it a second time and the entry would outlive it.
+     * The entry's exited flag is not tested: only the child's own exit sets it,
+     * and a child the host killed has none.
+     */
+    pthread_mutex_lock(&pid_lock);
+    for (uint32_t i = 0; i < registry->count;) {
+        lifecycle_entry_t *child = &registry->entries[i];
+        if (child->guest_pid == self_pid || child->ppid != self_pid) {
+            i++;
+            continue;
+        }
+        if (proc_consume_pending_locked(child->guest_pid)) {
+            *child = registry->entries[--registry->count];
+            continue;
+        }
+        if (adopter_pid > 0 && reparented) {
             child->ppid = adopter_pid;
             child->reparent_pending = !child->exited;
             reparented[nreparented++] = *child;
         }
+        i++;
     }
+    pthread_mutex_unlock(&pid_lock);
+    self = lifecycle_find_guest(registry, self_pid); /* may have moved */
 
     pid_t parent_host_pid = -1;
     int64_t parent_guest_pid = self->ppid;
@@ -1864,7 +1976,9 @@ void proc_process_exit(int wait_status)
     if (decide_delay)
         usleep(decide_delay);
 
-    (void) lifecycle_save_locked(fd, registry);
+    if (lifecycle_save_locked(fd, registry) == 0)
+        atomic_store_explicit(&lifecycle_exit_recorded, true,
+                              memory_order_release);
     free(registry);
 
     /* Append the SIGCHLD records before releasing the lifecycle registry lock:
@@ -2372,13 +2486,11 @@ static void proc_deactivate_slot_if_matches(pid_t host_pid,
     pthread_mutex_lock(&pid_lock);
     proc_entry_t *entry =
         proc_find_host_guest_entry(host_pid, expect_guest_pid);
-    if (entry) {
-        guest_pid = entry->guest_pid;
-        entry->active = false;
-    }
+    if (entry)
+        guest_pid = proc_release_slot_locked(entry);
     pthread_mutex_unlock(&pid_lock);
     if (guest_pid > 0)
-        lifecycle_consume(guest_pid);
+        proc_consume_released(guest_pid);
 }
 
 static bool proc_refresh_external_child(int64_t guest_pid)
@@ -2390,6 +2502,19 @@ static bool proc_refresh_external_child(int64_t guest_pid)
     bool rusage_valid = false;
     bool exited = lifecycle_query_exit(guest_pid, &status, &host_pid, &pgid,
                                        &rusage, &rusage_valid);
+
+    /* Only the child's own exit sets its registry entry exited, so a child the
+     * host killed (a host SIGKILL, an elfuse crash) never does. Once its host
+     * process is gone, report it killed by SIGKILL, as Linux would. The second
+     * query catches an exit recorded just before the host process went.
+     */
+    if (!exited && host_pid > 0 && kill(host_pid, 0) < 0 && errno == ESRCH &&
+        !lifecycle_query_exit(guest_pid, &status, &host_pid, &pgid, &rusage,
+                              &rusage_valid)) {
+        status = LINUX_SIGKILL;
+        rusage_valid = false;
+        exited = true;
+    }
     if (!exited)
         return false;
 
@@ -2510,9 +2635,9 @@ static bool autoreap_children(const uint64_t *deadline)
             pthread_mutex_lock(&pid_lock);
             proc_entry_t *entry = proc_find_guest_entry(guest_pid);
             if (entry && !entry->host_waitable)
-                entry->active = false;
+                proc_release_slot_locked(entry);
             pthread_mutex_unlock(&pid_lock);
-            lifecycle_consume(guest_pid);
+            proc_consume_released(guest_pid);
             proc_pidfd_notify_exit(guest_pid);
             continue;
         }
@@ -2576,11 +2701,10 @@ static int64_t proc_wait_autoreap_children(int pid, int options)
                 continue;
             found = true;
             if (proc_table[i].exited) {
-                int64_t guest_pid = proc_table[i].guest_pid;
                 proc_account_entry_locked(&proc_table[i]);
-                proc_table[i].active = false;
+                int64_t guest_pid = proc_release_slot_locked(&proc_table[i]);
                 pthread_mutex_unlock(&pid_lock);
-                lifecycle_consume(guest_pid);
+                proc_consume_released(guest_pid);
                 pthread_mutex_lock(&pid_lock);
                 continue;
             }
@@ -2593,9 +2717,9 @@ static int64_t proc_wait_autoreap_children(int pid, int options)
                 proc_entry_t *entry = proc_find_guest_entry(guest_pid);
                 if (exited && entry && entry->exited) {
                     proc_account_entry_locked(entry);
-                    entry->active = false;
+                    proc_release_slot_locked(entry);
                     pthread_mutex_unlock(&pid_lock);
-                    lifecycle_consume(guest_pid);
+                    proc_consume_released(guest_pid);
                     pthread_mutex_lock(&pid_lock);
                 } else if (entry) {
                     still_active = true;
@@ -2621,9 +2745,9 @@ static int64_t proc_wait_autoreap_children(int pid, int options)
                 proc_entry_t *entry =
                     proc_find_host_guest_entry(host_pid, guest_pid);
                 if (entry)
-                    entry->active = false;
+                    proc_release_slot_locked(entry);
                 pthread_mutex_unlock(&pid_lock);
-                lifecycle_consume(guest_pid);
+                proc_consume_released(guest_pid);
                 pthread_mutex_lock(&pid_lock);
             } else if (ret == 0) {
                 still_active = true;
@@ -2642,9 +2766,9 @@ static int64_t proc_wait_autoreap_children(int pid, int options)
                     proc_find_host_guest_entry(host_pid, guest_pid);
                 if (entry && entry->exited) {
                     proc_account_entry_locked(entry);
-                    entry->active = false;
+                    proc_release_slot_locked(entry);
                     pthread_mutex_unlock(&pid_lock);
-                    lifecycle_consume(guest_pid);
+                    proc_consume_released(guest_pid);
                     pthread_mutex_lock(&pid_lock);
                 } else if (entry) {
                     entry->active = false;
@@ -2798,9 +2922,16 @@ static int64_t proc_reap_exited_and_unlock(guest_t *g,
     struct rusage ru = entry->rusage;
     bool ru_valid = entry->rusage_valid;
     proc_account_entry_locked(entry);
-    entry->active = false;
+    proc_release_slot_locked(entry);
     pthread_mutex_unlock(&pid_lock);
-    lifecycle_consume(gpid);
+
+    /* ELFUSE_WAIT_CONSUME_DELAY_US=N, a test-only knob, holds the wait N
+     * microseconds between the slot release and the consume.
+     */
+    useconds_t consume_delay = test_delay_us("ELFUSE_WAIT_CONSUME_DELAY_US");
+    if (consume_delay)
+        usleep(consume_delay);
+    proc_consume_released(gpid);
     if (status_gva && guest_write_small(g, status_gva, &linux_status,
                                         sizeof(linux_status)) < 0)
         return -LINUX_EFAULT;
@@ -3290,15 +3421,14 @@ static int64_t waitid_once(guest_t *g,
                 proc_entry_t *consumed =
                     proc_find_host_guest_entry(ret, entry_gpid);
                 if (consumed) {
-                    consumed_gpid = consumed->guest_pid;
                     proc_account_entry_locked(consumed);
-                    consumed->active = false;
+                    consumed_gpid = proc_release_slot_locked(consumed);
                 }
             }
 
             pthread_mutex_unlock(&pid_lock);
             if (consumed_gpid > 0)
-                lifecycle_consume(consumed_gpid);
+                proc_consume_released(consumed_gpid);
             return 0; /* waitid returns 0 on success */
         }
 

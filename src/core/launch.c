@@ -33,7 +33,8 @@
 #include "runtime/thread.h"
 #include "syscall/path.h"
 #include "syscall/proc.h"
-#include "syscall/sys.h" /* sys_rlimit_cpu_stop */
+#include "syscall/signal.h" /* signal_set_shim_globals_guest */
+#include "syscall/sys.h"    /* sys_rlimit_cpu_stop */
 
 #include "debug/gdbstub.h"
 #include "debug/log.h"
@@ -53,6 +54,14 @@ _Static_assert(sizeof(shim_bin) <= INFRA_SHIM_SLOT,
 
 void launch_destroy_guest(guest_t *g)
 {
+    /* Every teardown passes here before the unmap. The drain applies no record
+     * after the close, and clearing the shim-globals guest leaves every other
+     * signal raise, such as the O_ASYNC watcher's, without the shim page; the
+     * clear returns once a raise that already holds the guest has finished.
+     */
+    proc_close_signal_drain();
+    signal_set_shim_globals_guest(NULL);
+
     /* Quiesce worker vCPUs before unmapping stage-2. thread_destroy_all_vcpus
      * only releases vCPU handles; it does not wait for the owning pthread to
      * leave hv_vcpu_run. A worker still inside the guest at unmap time takes a

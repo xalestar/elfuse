@@ -55,7 +55,7 @@ ELFUSE_HOST_NOFILE_MIN ?= $(shell bash "$(CURDIR)/tests/test-config.sh" --host-n
         test-sigchld-autoreap-exit test-sigchld-autoreap-pending \
         test-sigchld-autoreap-busy test-sigchld-autoreap-settled \
         test-sigchld-wait-taken \
-        test-sigchld-exit-race test-sigchld-exit-fallback \
+        test-sigchld-exit-race test-sigchld-exit-fallback test-teardown-signal \
         test-dir-union-alias test-dir-primary-read-error \
         test-getdents64-small-buf \
         test-sysroot-symlink-target \
@@ -319,6 +319,7 @@ $(call run-lane,test-sigchld-autoreap-settled,an exit reaps no child once a bloc
 $(call run-lane,test-sigchld-wait-taken,an exit does not hand on a child that a thread's wait has taken)
 $(call run-lane,test-sigchld-exit-race,SIG_IGN or SIG_DFL during an exit drops its SIGCHLD)
 $(call run-lane,test-sigchld-exit-fallback,an exit without the registry decides its SIGCHLD)
+$(call run-lane,test-teardown-signal,a SIGKILL after the first process exits changes nothing)
 $(call run-lane,test-dir-union-alias,a dup shares one listing position and one union)
 $(call run-lane,test-dir-primary-read-error,a failed synthetic read is reported not ended)
 $(call run-lane,test-getdents64-small-buf,a getdents64 buffer too small for one entry)
@@ -2182,6 +2183,21 @@ test-sigchld-exit-race: $(ELFUSE_BIN) $(TEST_DIR)/test-sigchld-after-wait
 test-sigchld-exit-fallback: $(ELFUSE_BIN) $(TEST_DIR)/test-sigchld-after-wait
 	ELFUSE_EXIT_SKIP_REGISTRY=1 \
 		$(ELFUSE_BIN) $(TEST_DIR)/test-sigchld-after-wait fallback
+## A signal that reaches the first process during its teardown is dropped
+# ELFUSE_TEARDOWN_DELAY_US holds the teardown 800 ms after the guest memory is
+# unmapped, where the children's SIGKILLs arrive. A build that still raises them
+# there writes the unmapped shim page and dies of SIGSEGV or SIGBUS. A kill that
+# reaches the process before its exit, as on a loaded host, ends the run with
+# 137 without reaching the teardown, so the lane runs it again, up to 5 times,
+# and fails when no run exits 0.
+test-teardown-signal: $(ELFUSE_BIN) $(TEST_DIR)/test-teardown-signal
+	@for attempt in 1 2 3 4 5; do \
+		rc=0; ELFUSE_TEARDOWN_DELAY_US=800000 \
+			$(ELFUSE_BIN) $(TEST_DIR)/test-teardown-signal || rc=$$?; \
+		[ $$rc = 137 ] || break; \
+		echo "test-teardown-signal: SIGKILL arrived before the exit, run $$attempt"; \
+	done; \
+	[ $$rc = 0 ] || { echo "test-teardown-signal: exit $$rc, expected 0"; exit 1; }
 ## A union directory fd must cost one host descriptor, like a plain one
 # The measurement only means something with the host limit at exactly what
 # elfuse asks for -- the same squeeze tests/manifest.txt puts on

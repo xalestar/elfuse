@@ -596,8 +596,12 @@ test_rc()
 
     maybe_qemu_skip "$runner" "$label" && return
 
+    # RETRY_RC=N runs the test again, up to 5 times, while it exits N.
     local output rc
-    if output=$($runner "$@"); then rc=0; else rc=$?; fi
+    for _ in 1 2 3 4 5; do
+        if output=$($runner "$@"); then rc=0; else rc=$?; fi
+        [ "$rc" = "${RETRY_RC:-}" ] || break
+    done
 
     if [ "$rc" = "124" ]; then
         report_timeout "$label"
@@ -822,6 +826,12 @@ run_unit_tests()
     ELFUSE_EXIT_SKIP_REGISTRY=1 \
         test_check "$runner" "test-sigchld-after-wait fallback" " - PASS" \
         "$bindir/test-sigchld-after-wait" fallback
+
+    # A 137 means a SIGKILL landed before the exit, so that run did not reach
+    # the teardown.
+    RETRY_RC=137 ELFUSE_TEARDOWN_DELAY_US=800000 \
+        test_rc "$runner" "test-teardown-signal" 0 \
+        "$bindir/test-teardown-signal"
     test_check "$runner" "test-shim-sigreturn-x8" "0 failed" \
         "$bindir/test-shim-sigreturn-x8"
     test_check "$runner" "test-ptrace-interrupt" "OK: ptrace-stop reports EL0" \
@@ -1654,9 +1664,13 @@ run_suite()
 # drain delay and a teardown hold, its taken case under a wait consume delay,
 # its three exiting cases and its fallback case, run one per call. No fixture,
 # not in either skip list. 284 and 259.
+#
+# Both went up by one for test-teardown-signal, a SIGKILL that reaches the first
+# process after it has exited. No fixture, not in either skip list. 285 and 260,
+# observed here at 348 and 322.
 EXPECTED_BASELINES=(
-    "elfuse-aarch64|284|0"
-    "qemu-aarch64|259|0"
+    "elfuse-aarch64|285|0"
+    "qemu-aarch64|260|0"
     "elfuse-x86_64:apple-m1-m2|79|0"
     "elfuse-x86_64:apple-m3-plus|79|0"
     "elfuse-x86_64:apple-unknown|79|0"

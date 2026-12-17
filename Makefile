@@ -38,6 +38,7 @@ SRCS := \
     runtime/usb-sysfs.c \
     runtime/usb-desc.c \
     runtime/proctitle.c \
+    runtime/anon-file.c \
     syscall/syscall.c \
     syscall/fdtable.c \
     syscall/translate.c \

@@ -162,17 +162,26 @@ static void exec_republish_shim_globals_or_die(hv_vcpu_t vcpu,
 /* Release the buffers and temporary host-side files that sys_execve allocates
  * before crossing the point of no return. Used by both the Rosetta and the
  * aarch64 success paths. The strings and vectors an execve carries from its
- * first copy of the guest's inputs to its last cleanup. path is the
- * guest-visible name and path_host the host path the image is opened from,
- * either the caller's execveat path or one of the two buffers; the temp flags
- * say a buffer holds a materialized file to unlink, and path_host_shm says
- * path_host is a /dev/shm leaf (which drives O_NOFOLLOW on the exec open),
- * re-evaluated whenever path_host is repointed at an interpreter. argv and envp
- * are the vectors with their string buffers, and running_bytes is the total
- * charged against the argument limit by both.
+ * first copy of the guest's inputs to its last cleanup. path is the guest path
+ * the image is loaded by: the one the guest passed, the stored name after a
+ * re-exec through /proc/self/exe, or the interpreter after a #! line.
+ * started_as is the path the guest passed, which none of these change. name is
+ * the file it resolves to (what /proc/self/exe and the maps lines show),
+ * exec_fd the descriptor the image is loaded from, which /proc/self/exe keeps,
+ * exec_image the reference exec_fd is borrowed under after a re-exec through
+ * /proc/self/exe (NULL when exec_fd was opened here; see exec_drop_image_fd),
+ * and path_host the host path it is opened from, either the caller's execveat
+ * path or one of the two buffers; the temp flags say a buffer holds a
+ * materialized file to unlink, and path_host_shm says path_host is a /dev/shm
+ * leaf (which drives O_NOFOLLOW on the exec open), re-evaluated whenever
+ * path_host is repointed at an interpreter. argv and envp are the vectors with
+ * their string buffers, and running_bytes is the total charged against the
+ * argument limit by both.
  */
 typedef struct {
     char path[LINUX_PATH_MAX];
+    char started_as[LINUX_PATH_MAX];
+    char name[LINUX_PATH_MAX];
     char path_host_buf[LINUX_PATH_MAX];
     char interp_host_buf[LINUX_PATH_MAX];
     const char *path_host;
@@ -180,6 +189,7 @@ typedef struct {
     bool interp_host_temp;
     bool path_host_shm;
     int exec_fd;
+    proc_image_t *exec_image;
     char **argv;
     char **envp;
     char *argv_buf;
@@ -190,6 +200,19 @@ typedef struct {
     int argc;
     int envc;
 } exec_ctx_t;
+
+/* Let go of exec_fd: release it when it is borrowed from the stored image,
+ * which must stay open, close it when it was opened here.
+ */
+static void exec_drop_image_fd(exec_ctx_t *c)
+{
+    if (c->exec_image)
+        proc_image_release(c->exec_image);
+    else if (c->exec_fd >= 0)
+        close(c->exec_fd);
+    c->exec_image = NULL;
+    c->exec_fd = -1;
+}
 
 static void exec_cleanup_inputs(exec_ctx_t *c)
 {
@@ -685,11 +708,6 @@ static int64_t exec_preload_interp(const guest_t *g,
                   elf_info->interp_path);
         return -LINUX_ENOEXEC;
     }
-    str_copy_trunc(
-        interp->display_path,
-        interp->resolved_temp ? elf_info->interp_path : interp->resolved,
-        sizeof(interp->display_path));
-
     log_debug("execve: pre-validating interpreter: %s", interp->resolved);
 
     interp->fd = exec_open_image(interp->resolved, shm);
@@ -697,6 +715,12 @@ static int64_t exec_preload_interp(const guest_t *g,
         log_error("execve: failed to open interpreter: %s", interp->resolved);
         return linux_errno();
     }
+    if (interp->resolved_temp || shm ||
+        path_image_guest_name(interp->fd, interp->resolved,
+                              interp->display_path,
+                              sizeof(interp->display_path)) < 0)
+        str_copy_trunc(interp->display_path, elf_info->interp_path,
+                       sizeof(interp->display_path));
 
     struct stat interp_st;
     if (fstat(interp->fd, &interp_st) < 0) {
@@ -1060,7 +1084,11 @@ typedef struct {
     uint64_t elf_load_base;
     const exec_interp_t *interp;
     uint64_t interp_base;
-    const char *path; /* Guest-visible name, for /proc/self/maps */
+    /* The path execve was given, for AT_EXECFN and comm */
+    const char *started_as;
+    const char *name;  /* The file the image was opened as, for exe and maps */
+    int fd;            /* The descriptor it is mapped from, for opening exe */
+    proc_image_t *ref; /* The reference fd is borrowed under, or NULL */
 } exec_image_t;
 
 /* Describe the replacement image's address space and install its page tables.
@@ -1214,7 +1242,6 @@ static void exec_publish_maps(guest_t *g, const exec_image_t *img)
     const uint64_t elf_load_base = img->elf_load_base;
     const exec_interp_t *interp = img->interp;
     const uint64_t interp_base = img->interp_base;
-    const char *path = img->path;
 
     /* Rebuild /proc/self/maps metadata in parallel with the new page tables. */
     guest_region_add(g, g->shim_base, g->shim_base + shim_size,
@@ -1241,7 +1268,7 @@ static void exec_publish_maps(guest_t *g, const exec_image_t *img)
      */
     const elf_info_t *lists[] = {elf_info, &interp->info};
     const uint64_t bases[] = {elf_load_base, interp_base};
-    const char *names[] = {path, interp->display_path};
+    const char *names[] = {img->name, interp->display_path};
     for (size_t l = 0; l < ARRAY_SIZE(lists); l++) {
         for (int i = 0; i < lists[l]->num_segments; i++) {
             uint64_t seg_start = exec_seg_start(lists[l], i, bases[l]);
@@ -1341,6 +1368,8 @@ static void exec_enter_rosetta_image(hv_vcpu_t vcpu,
                                      const char *path_host,
                                      const char *owned_rosetta_temp,
                                      const char *path,
+                                     const char *name,
+                                     const char *started_as,
                                      int argc,
                                      char **argv,
                                      char **envp,
@@ -1360,8 +1389,8 @@ static void exec_enter_rosetta_image(hv_vcpu_t vcpu,
     }
     uint64_t r_entry = 0, r_sp = 0, r_ttbr0 = 0;
     if (guest_bootstrap_rosetta_post_reset(
-            g, path_host, owned_rosetta_temp != NULL, path, argc,
-            (const char **) argv, envp, shim_size, false, &r_entry, &r_sp,
+            g, path_host, owned_rosetta_temp != NULL, path, name, started_as,
+            argc, (const char **) argv, envp, shim_size, false, &r_entry, &r_sp,
             &r_ttbr0) < 0) {
         /* Post-PNR fatal failure. The temp flag was cleared up front so
          * exec_cleanup_inputs would be a no-op, and rosettad never reached its
@@ -1565,7 +1594,6 @@ static uint64_t exec_build_new_stack(hv_vcpu_t vcpu,
     const exec_interp_t *interp = image->interp;
     const char **argv_const = (const char **) argv;
     const char **envp_const = (const char **) envp;
-    const char *path = image->path;
     linux_stack_auxv_t auxv;
 
     /* The vDSO supplies a stable rt_sigreturn trampoline when user handlers
@@ -1574,15 +1602,14 @@ static uint64_t exec_build_new_stack(hv_vcpu_t vcpu,
     uint64_t exec_vdso = vdso_build(g);
     exec_republish_shim_globals_or_die(vcpu, g, verbose);
 
-    /* AT_EXECFN gets the same guest-visible spelling published to
-     * /proc/self/exe below, so the two surfaces agree on what this process is.
-     * Passing path rather than argv_const[0] also matches Linux for
-     * execve(path, ["altname"], ...), where the kernel reports path.
+    /* AT_EXECFN gets the path execve was given, as Linux passes bprm->filename,
+     * rather than argv_const[0]: for execve(path, ["altname"], ...) the kernel
+     * reports path, and for a #! script the script, not the interpreter.
      */
-    uint64_t sp =
-        build_linux_stack(g, g->stack_top, argc, argv_const, envp_const,
-                          elf_info, image->elf_load_base, image->interp_base,
-                          exec_vdso, -1 /* no AT_EXECFD */, path, &auxv);
+    uint64_t sp = build_linux_stack(
+        g, g->stack_top, argc, argv_const, envp_const, elf_info,
+        image->elf_load_base, image->interp_base, exec_vdso,
+        -1 /* no AT_EXECFD */, image->started_as, &auxv);
 
     /* 0 is build_linux_stack's failure return. Past the point of no return
      * there is no image to go back to, and programming SP_EL0 from it would
@@ -1599,10 +1626,14 @@ static uint64_t exec_build_new_stack(hv_vcpu_t vcpu,
                      ? (interp->info.entry + image->interp_base)
                      : (elf_info->entry + image->elf_load_base);
 
-    /* Publish the guest-visible path so /proc/self/exe remains stable across
-     * sysroot translation and can be re-exec'd by the guest.
+    /* Publish the resolved guest path so /proc/self/exe names the file the maps
+     * lines name, and the guest can re-exec it. The process name comes from the
+     * path execve was given, as on Linux.
      */
-    proc_set_elf_path(path);
+    if (image->ref)
+        proc_set_elf_image(image->name, image->ref, image->started_as);
+    else
+        proc_set_elf_path(image->name, image->fd, image->started_as);
     proc_set_cmdline(argc, argv_const);
     proc_set_environ(envp_const);
     proc_set_auxv(auxv.words, auxv.nwords * sizeof(auxv.words[0]));
@@ -2045,7 +2076,7 @@ static int64_t exec_follow_shebangs(exec_ctx_t *c, bool *is_script)
         }
 
         /* Close old fd and open the new interpreter */
-        close(c->exec_fd);
+        exec_drop_image_fd(c);
         c->exec_fd = exec_open_image(c->path_host, c->path_host_shm);
         if (c->exec_fd < 0) {
             err = linux_errno();
@@ -2111,6 +2142,8 @@ int64_t sys_execve(hv_vcpu_t vcpu,
         return -LINUX_EFAULT;
     }
 
+    str_copy_trunc(c.started_as, c.path, sizeof(c.started_as));
+
     log_debug("execve(\"%s\")", c.path);
 
     c.path_host = host_path ? host_path : c.path;
@@ -2147,8 +2180,10 @@ int64_t sys_execve(hv_vcpu_t vcpu,
 
     /* Resolve /proc/self/exe to the actual binary path. Busybox sh execs
      * applets via execve("/proc/self/exe", ["applet", ...]) and macOS has no
-     * /proc filesystem.
+     * /proc filesystem. AT_EXECFN still gets "/proc/self/exe", the name the
+     * caller used, as on Linux.
      */
+    bool reexec_stored = false;
     if (!strcmp(c.path, "/proc/self/exe")) {
         /* Snapshot rather than proc_get_elf_path(): that pointer is shared
          * mutable state, and a sibling execve republishing it would tear the
@@ -2159,9 +2194,22 @@ int64_t sys_execve(hv_vcpu_t vcpu,
             goto fail;
         }
         log_debug("execve resolved to \"%s\"", c.path);
+
+        /* Run the file the current image was mapped from, as Linux does, not
+         * what its name resolves to now: the guest can put a symlink there that
+         * leaves the sysroot, and a /proc/self/fd/N name can point at another
+         * file once fd N is reused. path_host is then only for messages.
+         * Borrowed, not duplicated: closing a duplicate would drop the guest's
+         * record locks on the image. Without a stored descriptor the name is
+         * all there is.
+         */
+        if (!host_path) {
+            c.exec_image = proc_image_acquire(&c.exec_fd);
+            reexec_stored = c.exec_image != NULL;
+        }
     }
 
-    if (!host_path) {
+    if (!host_path && !reexec_stored) {
         err = exec_resolve_host_path(c.path, c.path_host_buf,
                                      sizeof(c.path_host_buf), &c.path_host_temp,
                                      &c.path_host_shm);
@@ -2182,7 +2230,8 @@ int64_t sys_execve(hv_vcpu_t vcpu,
     /* Open the directly-executed file first and bind it to an fd to avoid
      * TOCTOU.
      */
-    c.exec_fd = exec_open_image(c.path_host, c.path_host_shm);
+    if (!reexec_stored)
+        c.exec_fd = exec_open_image(c.path_host, c.path_host_shm);
     if (c.exec_fd < 0) {
         err = linux_errno();
         goto fail;
@@ -2233,6 +2282,31 @@ int64_t sys_execve(hv_vcpu_t vcpu,
     if (err < 0)
         goto fail;
 
+    /* Name the image before the point of no return, so no filesystem lookup is
+     * left for after it. A re-exec of the stored image keeps the stored name. A
+     * materialized temp, and a /dev/shm leaf that execve resolved from the
+     * guest's path, live in host directories the guest does not name, so they
+     * keep the guest's spelling. An execveat through a descriptor passes in the
+     * host path of a /dev/shm file, which is then the name.
+     */
+    bool same_image = reexec_stored && !exec_is_script;
+    bool host_private =
+        same_image || c.path_host_shm ||
+        (c.path_host == c.path_host_buf && c.path_host_temp) ||
+        (c.path_host == c.interp_host_buf && c.interp_host_temp);
+    if (host_private || path_image_guest_name(c.exec_fd, c.path_host, c.name,
+                                              sizeof(c.name)) < 0)
+        path_image_spelled_name(c.path, c.name, sizeof(c.name));
+
+    /* The translator opens its target by path, which a stored image does not
+     * have. A native image turns into an x86_64 one only when the guest writes
+     * over the file it runs from, a write Linux refuses with ETXTBSY.
+     */
+    if (same_image && target_is_rosetta) {
+        err = -LINUX_ENOEXEC;
+        goto fail;
+    }
+
     char staged_bss[PATH_MAX] = "";
     if (target_is_rosetta &&
         rosetta_stage_bss(&elf_info, c.path_host, c.exec_fd, staged_bss) < 0) {
@@ -2274,8 +2348,7 @@ int64_t sys_execve(hv_vcpu_t vcpu,
 
     if (0) {
     fail:
-        if (c.exec_fd >= 0)
-            close(c.exec_fd);
+        exec_drop_image_fd(&c);
         if (interp.fd >= 0)
             close(interp.fd);
         free(temp_str);
@@ -2321,12 +2394,11 @@ int64_t sys_execve(hv_vcpu_t vcpu,
             c.interp_host_temp = false;
         }
 
-        exec_enter_rosetta_image(vcpu, g, verbose, c.path_host,
-                                 owned_rosetta_temp, c.path, c.argc, c.argv,
-                                 c.envp, shim_size);
+        exec_enter_rosetta_image(
+            vcpu, g, verbose, c.path_host, owned_rosetta_temp, c.path, c.name,
+            c.started_as, c.argc, c.argv, c.envp, shim_size);
         free(temp_str);
-        if (c.exec_fd >= 0)
-            close(c.exec_fd);
+        exec_drop_image_fd(&c);
         if (interp.fd >= 0)
             close(interp.fd);
         if (interp.resolved_temp)
@@ -2344,7 +2416,10 @@ int64_t sys_execve(hv_vcpu_t vcpu,
         .elf_load_base = elf_load_base,
         .interp = &interp,
         .interp_base = (elf_info.interp_path[0] != '\0') ? g->interp_base : 0,
-        .path = c.path};
+        .started_as = c.started_as,
+        .name = c.name,
+        .fd = c.exec_fd,
+        .ref = c.exec_image};
     exec_map_new_image(g, &image, c.exec_fd, c.path_host);
 
     /* Heap and stack, placed the same way the initial load places them. */
@@ -2362,6 +2437,10 @@ int64_t sys_execve(hv_vcpu_t vcpu,
     uint64_t sp = exec_build_new_stack(vcpu, g, verbose, &image, c.argc, c.argv,
                                        c.envp, &entry_point);
 
+    /* The process state owns it now, for /proc/self/exe. */
+    c.exec_fd = -1;
+    c.exec_image = NULL;
+
     const exec_addr_space_t as = {ttbr0, 0, TCR_EL1_VALUE};
     exec_enter_new_image(vcpu, g, entry_point, sp, &as);
     log_debug("execve: loaded %s, entry=0x%llx sp=0x%llx", c.path_host,
@@ -2369,8 +2448,7 @@ int64_t sys_execve(hv_vcpu_t vcpu,
               (unsigned long long) guest_ipa(g, sp));
 
     free(temp_str);
-    if (c.exec_fd >= 0)
-        close(c.exec_fd);
+    exec_drop_image_fd(&c);
     if (interp.fd >= 0)
         close(interp.fd);
     if (interp.resolved_temp)

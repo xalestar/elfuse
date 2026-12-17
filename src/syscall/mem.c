@@ -980,6 +980,13 @@ static void mmap_raise_mark(guest_t *g, uint64_t start, uint64_t end, bool rx)
             g->mmap_rx_next = end;
         return;
     }
+
+    /* The mmap RX copy already sends what lies inside it, such as the data
+     * segment ld.so maps fixed into a library's exec-only reservation; a span
+     * widened over it would also pull in all between it and the image.
+     */
+    if (start >= MMAP_RX_BASE && end <= g->mmap_rx_next)
+        return;
     span_widen(
         start < g->elf_load_min ? &g->mmap_below_image : &g->mmap_above_image,
         start, end);

@@ -6,17 +6,26 @@ revisions. A field marked *pending* is not known yet.
 
 ## Revisions
 
-*Pending: nothing is pinned yet.* The middle column is what the test runs up to
-2026-12-22 used.
+The host Vulkan driver and its loader are pinned; the other parts are *pending*.
+The middle column is what the test runs up to 2026-12-22 used.
 
 | Part | Test runs | Pinned |
 |---|---|---|
 | Mesa in the guest (Venus, Zink) | Debian 26.2.8-2 | *pending* |
 | virglrenderer on the Mac | `48bea0935e1aa258b8045825b87d9948fc9f39dd` plus two local patches | *pending* |
-| Host Vulkan driver | KosmicKrisp, the build inside UTM 5.0.9 (Mesa 26.3.0-devel, `eed3e1d9bf`) | *pending*: needs a build of our own |
+| Host Vulkan driver | KosmicKrisp, the build inside UTM 5.0.9 (Mesa 26.3.0-devel, `eed3e1d9bf`) | KosmicKrisp from Mesa 26.3.3, `fdf425f62482414d8de33b623f2519819b5cb6a0` (tag `mesa-26.3.3`), built from source without patches |
+| Vulkan loader on the Mac | the build inside UTM 5.0.9 | `664d675319b3b59671709f9af46563ac65a51e6b` (Vulkan-Loader, tag `vulkan-sdk-1.4.370.0`), built from source without patches |
 
 The host driver is KosmicKrisp and not MoltenVK, because Zink requires the
 `nullDescriptor` feature, which MoltenVK v1.4.2 does not report.
+
+The driver is built with these Mesa options. The build needs LLVM 22,
+SPIRV-LLVM-Translator, SPIRV-Tools and libclc; the finished driver links none of
+them.
+
+    meson setup build --buildtype=release -Db_ndebug=true -Dplatforms=macos \
+        -Dvulkan-drivers=kosmickrisp -Dgallium-drivers= -Dopengl=false \
+        -Dzstd=disabled
 
 The two local virglrenderer patches:
 

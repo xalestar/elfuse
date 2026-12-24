@@ -16,7 +16,9 @@ are in [games.md](games.md).
   120.
 - 1% low: 1000 divided by the 99th percentile frame time in milliseconds.
 - Startup time: the first presented frame at or after the main menu is shown,
-  minus the process start.
+  minus the process start. For a game that is started straight into its scene,
+  it ends at the first frame of the scene and includes loading; see
+  [games.md](games.md).
 - CPU and resident memory: one sample per second.
 - A run with fewer than 100 frames in the scene is discarded and run again.
 

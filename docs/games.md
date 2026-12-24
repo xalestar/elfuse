@@ -29,6 +29,13 @@ game and at least one Linux x86-64 game, agreed with the instructor.
 - `frame_cap`: the cap that is left with vertical sync and the in-game limiter
   off, or `none`.
 
+A game may be started straight into its scene, without showing its main menu.
+Its `menu_ns` marker is then the start of the scene, so its startup time ends at
+the first frame of the scene and includes loading. This differs from the
+requirements, which end the startup time at the main menu. The reason: startup
+time and frame rate then come from the same 10 runs, and every configuration is
+treated the same way.
+
 ### Checks before a game is accepted
 
 | Check | Result |

@@ -7,8 +7,9 @@ it.
 
 ## Result
 
-A row is final when `status` is `covered` or `pull request`. *Pending* means
-that neither holds yet.
+`status` is `covered` or `pull request`; *pending* means that neither holds yet.
+A row is final when nothing in it is *pending*, its base-commit checks are done
+and, for a pull request, its CI is green.
 
 | patch | status | evidence | pull_request | license |
 |---|---|---|---|---|

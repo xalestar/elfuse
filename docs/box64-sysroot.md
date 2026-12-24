@@ -27,7 +27,7 @@ package database, so its versions cannot be listed from it.
 
 ## box64 version
 
-The default is Debian's 0.4.3. The sysroot uses v0.4.4 plus three commits
+The default is Debian's 0.4.3. The sysroot uses v0.4.4 plus four commits
 instead, because 0.4.3 fails a survey step:
 
 | Command | 0.4.3 | v0.4.4 |
@@ -43,8 +43,12 @@ The `static` step gives the same two results on Linux, so it is a fault of box64
 | `5847f2f1933fa5f06c757b13d0f8fb7ad0e649e5` | Adds a missing Vulkan wrapper, without which the x86-64 Godot build crashes, on Linux too | on `main` |
 | `4c231eb0872e580a820bd8d03c4a3e2b0ea23253` | Adds thread cleanups, without which a test program for thread-local destructors aborts on Linux | on `main` |
 | `c86cbee8b8b7c2efac6e6e0dc1dfa2144fc96a67` | Forwards the two `wl_surface` version 6 events | not sent yet |
+| `37741c845d7c4e0a03805f6b165a3a82ddd643ff` | Stops box64 from starting itself without end when it runs `lscpu` in a sysroot whose `/bin/sh` is an x86-64 program | on `main`, [#4914](https://github.com/ptitSeb/box64/pull/4914) |
 
-When a box64 release holds all three, the sysroot moves to that release.
+*Pending:* a build that holds all four. The Godot runs used the first three, and
+the first runs of the game candidates used only the last one.
+
+When a box64 release holds all four, the sysroot moves to that release.
 
 ## `cc1`
 

@@ -1,29 +1,49 @@
 # Audio and input
 
 How guest sound reaches Core Audio, and how a controller on the Mac reaches the
-guest. *Pending: neither device is built yet*, so this file holds only the
-fields to fill in.
+guest. The sound device is built and measured, and is not on elfuse `main` yet.
+The controller device is not built. A field marked *pending* is not known yet.
 
 ## Audio
 
 | Field | Value |
 |---|---|
-| Guest interface | *pending* |
-| Host source files | *pending* |
+| Guest interface | ALSA: `/dev/snd/controlC0` and `/dev/snd/pcmC0D0p`, one card with one playback device (`hw:0,0`) |
+| Host source files | `src/syscall/sound.c` (the two device nodes), `src/runtime/sound-output.c` (Core Audio's default output unit) |
+| Formats | interleaved S16, S32 or float samples, 1 or 2 channels, 8 to 192 kHz |
+| Not offered | capture, a mixer, `mmap` of the sample buffer |
+
+A guest program plays through an unmodified alsa-lib. Its writes go into a ring
+buffer, and Core Audio's render callback takes them from there. alsa-lib's
+`plug` layer converts any other format.
 
 | Parameter | Default | Used |
 |---|---|---|
-| `aplay --buffer-time` | 40000 (40 ms) | *pending* |
-| `aplay --period-time` | 10000 (10 ms) | *pending* |
-| Time between clicks | 500 ms | *pending* |
-| Latency limit | 100 ms, changed only with the instructor | *pending* |
+| `aplay --buffer-time` | 40000 (40 ms) | 40000 |
+| `aplay --period-time` | 10000 (10 ms) | 10000 |
+| Time between clicks | 500 ms | 500 ms |
+| Latency limit | 100 ms, changed only with the instructor | 100 ms |
 
 | Result | Log | Value |
 |---|---|---|
-| `underrun` lines, 60-second 440 Hz tone | `results/audio/aplay.log` | *pending* |
-| `underrun` lines, 100 clicks | *pending* | *pending* |
-| Median latency over 100 clicks | `results/audio/latency.csv` | *pending* |
-| Maximum latency over 100 clicks | `results/audio/latency.csv` | *pending* |
+| `underrun` lines, 60-second 440 Hz tone | `results/audio/aplay.log` | 0, exit status 0 |
+| `underrun` lines, 100 clicks | `results/audio/aplay-clicks.log` | 0, exit status 0 |
+| Median latency over 100 clicks | `results/audio/latency.csv` | 42.59 ms |
+| Maximum latency over 100 clicks | `results/audio/latency.csv` | 42.65 ms |
+| Rows with `guest_write_ns` <= `host_write_ns` <= `host_render_ns` | `results/audio/latency.csv` | 100 of 100 |
+
+Measured on 2026-12-24 on an Apple M5 Pro with macOS 27.3 and Debian's arm64
+`aplay` (alsa-utils 1.2.16).
+
+- The runs were muted (`ELFUSE_SOUND=mute`): Core Audio's callback runs at its
+  normal pace and its samples are replaced by silence. The latency ends at that
+  callback, so the time from there to the speaker is not in it.
+- The tone ran five times on this build. Three runs, the one in the table
+  included, had no underrun. The other two had 1 and 10, traced to moments when
+  the Mac's disk stalled while `aplay` was writing its log.
+- The order check needs a clock fix that comes with the sound device. Without
+  it, the guest's `CLOCK_MONOTONIC` ran up to 4.7 microseconds ahead of the
+  host's, and 33 of 100 rows failed the check.
 
 ## Controllers
 

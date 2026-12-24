@@ -28,8 +28,8 @@ buffer, and Core Audio's render callback takes them from there. alsa-lib's
 |---|---|---|
 | `underrun` lines, 60-second 440 Hz tone | `results/audio/aplay.log` | 0, exit status 0 |
 | `underrun` lines, 100 clicks | `results/audio/aplay-clicks.log` | 0, exit status 0 |
-| Median latency over 100 clicks | `results/audio/latency.csv` | 42.59 ms |
-| Maximum latency over 100 clicks | `results/audio/latency.csv` | 42.65 ms |
+| Median latency over 100 clicks | `results/audio/latency.csv` | 42.61 ms |
+| Maximum latency over 100 clicks | `results/audio/latency.csv` | 42.67 ms |
 | Rows with `guest_write_ns` <= `host_write_ns` <= `host_render_ns` | `results/audio/latency.csv` | 100 of 100 |
 
 Measured on 2026-12-24 on an Apple M5 Pro with macOS 27.3 and Debian's arm64
@@ -38,9 +38,11 @@ Measured on 2026-12-24 on an Apple M5 Pro with macOS 27.3 and Debian's arm64
 - The runs were muted (`ELFUSE_SOUND=mute`): Core Audio's callback runs at its
   normal pace and its samples are replaced by silence. The latency ends at that
   callback, so the time from there to the speaker is not in it.
-- The tone ran five times on this build. Three runs, the one in the table
-  included, had no underrun. The other two had 1 and 10, traced to moments when
-  the Mac's disk stalled while `aplay` was writing its log.
+- The standard error of `aplay` goes through a pipe to `cat`, which writes the
+  log. With `-vv`, `aplay` writes to it all the time, and when it writes
+  straight to a file, a stall of the Mac's disk makes it late with the next
+  samples. Of 15 tone runs with the log written straight to a file, 10 had 1 to
+  10 underruns. The 5 tone runs through the pipe had none.
 - The order check needs a clock fix that comes with the sound device. Without
   it, the guest's `CLOCK_MONOTONIC` ran up to 4.7 microseconds ahead of the
   host's, and 33 of 100 rows failed the check.

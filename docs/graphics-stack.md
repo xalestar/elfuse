@@ -13,6 +13,7 @@ The middle column is what the test runs up to 2026-12-22 used.
 |---|---|---|
 | Mesa in the guest (Venus, Zink) | Debian 26.2.8-2 | *pending* |
 | virglrenderer on the Mac | `48bea0935e1aa258b8045825b87d9948fc9f39dd` plus two local patches | *pending* |
+| libkrun, in the `vm` configuration | 1.19.8 plus one local patch | *pending* |
 | Host Vulkan driver | KosmicKrisp, the build inside UTM 5.0.9 (Mesa 26.3.0-devel, `eed3e1d9bf`) | KosmicKrisp from Mesa 26.3.3, `fdf425f62482414d8de33b623f2519819b5cb6a0` (tag `mesa-26.3.3`), built from source without patches |
 | Vulkan loader on the Mac | the build inside UTM 5.0.9 | `664d675319b3b59671709f9af46563ac65a51e6b` (Vulkan-Loader, tag `vulkan-sdk-1.4.370.0`), built from source without patches |
 
@@ -34,10 +35,16 @@ The two local virglrenderer patches:
 | Shared memory in the vtest server on macOS | 20 lines added, 6 removed | macOS has no `memfd_create`, so the server refuses Venus |
 | Frame handle | 55 lines added | A frame reaches the presenter as a memory handle and is not copied |
 
+The local libkrun patch adds 19 lines and removes 3. With it, libkrun loads the
+virglrenderer of the table, where the stock build brings its own.
+
 ## GPU device in the guest
 
-*Pending: the render node is not built.* Until it exists, Venus reaches
-virglrenderer over the vtest socket (`VN_DEBUG=vtest`).
+The render node `/dev/dri/renderD128` is built and in review as
+[#649](https://github.com/sysprog21/elfuse/pull/649). It is not on elfuse
+`main` yet. It forwards the guest's requests over the vtest socket to
+virglrenderer, which runs in a process of its own. Without the node, Venus opens
+that socket itself (`VN_DEBUG=vtest`).
 
 ## Presenter
 
@@ -53,4 +60,4 @@ virglrenderer over the vtest socket (`VN_DEBUG=vtest`).
 |---|---|---|
 | `vkcube --c 600 --validate` | `results/graphics/vkcube.log` | *pending* |
 | `glxinfo -B`, `timeout 20 glxgears` | `results/graphics/glxgears.log` | *pending* |
-| `vkcube --c 600 --present_mode 2` leaves 600 lines | `results/graphics/presented.log` | *pending* |
+| `vkcube --c 600 --present_mode 2` leaves 600 lines | `results/graphics/presented.log` | 600 lines, exit status 0, on 2026-12-20. This run used MoltenVK and no render node; a run on the pinned driver is *pending* |

@@ -12,14 +12,14 @@ that neither holds yet.
 
 | patch | status | evidence | pull_request | license |
 |---|---|---|---|---|
-| `0001-itimer-during-poll` | *pending* | *pending* | | *pending* |
-| `0002-virtio-gpu-render-node` | *pending* | *pending* | | *pending* |
+| `0001-itimer-during-poll` | pull request | `tests/test-itimer-real.c`: 10 of 12 cases fail on `main`; 12 of 12 pass with the change and on Linux 6.18.71. It also runs in the QEMU lane. Base-commit checks *pending* | [#664](https://github.com/sysprog21/elfuse/pull/664), open; will also close [#477](https://github.com/sysprog21/elfuse/issues/477) | *pending*: the pull request does not state it yet |
+| `0002-virtio-gpu-render-node` | pull request | `tests/test-render-node.c`: fails on `main`, which has no such device; 120 of 120 checks pass with the change, over a modelled renderer; the 93 checks that need no model pass on Linux 7.3.7. In `QEMU_SKIP`, because the reference VM has no GPU device. Base-commit checks *pending* | [#649](https://github.com/sysprog21/elfuse/pull/649), open; will also close [#648](https://github.com/sysprog21/elfuse/issues/648) | *pending*: the pull request says that no code is copied, but not that the change was written from the Linux behavior test |
 | `0003-semtimedop` | *pending* | *pending* | | *pending* |
 | `0004-futex-monotonic` | *pending* | *pending* | | *pending* |
 | `0005-stage2-retry` | *pending* | *pending* | | *pending* |
 | `0006-affinity-and-file-handles` | *pending* | *pending* | | *pending* |
 | `0007-capset-empty` | *pending* | *pending*; does not apply to the base alone, see below | | *pending* |
-| `0008-shared-futex-across-processes` | pull request | `tests/test-shared-futex-wake.c`: 15 checks fail on `main`; 42 of 42 pass with the change and on Linux 6.18.67. Base-commit checks *pending*; does not apply to the base alone, see below | [#608](https://github.com/sysprog21/elfuse/pull/608), open; also closes [#568](https://github.com/sysprog21/elfuse/issues/568) | *pending*: the pull request does not state it yet |
+| `0008-shared-futex-across-processes` | pull request | `tests/test-shared-futex-wake.c`: 20 checks fail on `main` before the change; 47 of 47 pass with it and on Linux 6.18.67. Two cases are *pending*: one wake that ends the wait of exactly one of two waiters ([#623](https://github.com/sysprog21/elfuse/issues/623)), and the second test for the base-commit checks. Does not apply to the base alone, see below | [#608](https://github.com/sysprog21/elfuse/pull/608), merged 2026-12-24 as `b72d0279`; also closed [#568](https://github.com/sysprog21/elfuse/issues/568) | *pending*: the pull request does not state it yet |
 
 `evidence` names the covering commit that `git bisect run` found, or the failing
 test. For a test with no counterpart in the QEMU lane it also says whether the
@@ -51,14 +51,14 @@ result table asks for.
 | patch | Linux | elfuse | issue |
 |---|---|---|---|
 | 0001 | An expired `ITIMER_REAL` ends a wait with `EINTR` | The wait goes on. Measured again on `f97be36` for `select`, `pselect`, `poll`, `nanosleep` and `epoll_wait`, against Linux 6.18.67 | [#477](https://github.com/sysprog21/elfuse/issues/477) |
-| 0002 | A virtio-gpu render node, `/dev/dri/renderD128`, answers Mesa's Venus driver | No such device. Not compared: the reference VM has no GPU device | none |
+| 0002 | A virtio-gpu render node, `/dev/dri/renderD128`, answers Mesa's Venus driver | No such device. This program did not compare it, because the reference VM has no GPU device | [#648](https://github.com/sysprog21/elfuse/issues/648) |
 | 0003 | `semtimedop` gives up with `EAGAIN` at its timeout | `ENOSYS` | none of its own |
 | 0004 | `FUTEX_WAIT_BITSET` reads its deadline on `CLOCK_MONOTONIC` unless `FUTEX_CLOCK_REALTIME` is set | A monotonic deadline 300 ms ahead times out at once | [#417](https://github.com/sysprog21/elfuse/issues/417) |
 | 0005 | No thread loses its memory while another thread maps a file | Not reproduced by this program. The issue reproduces it with a Go workload | [#495](https://github.com/sysprog21/elfuse/issues/495) |
 | 0006, affinity | `sched_setaffinity` takes a mask without CPU 0 | `EINVAL` | none |
 | 0006, handles | `name_to_handle_at` returns a handle for `/tmp`, and `EOPNOTSUPP` for `/proc` | `ENOSYS` for every path | none |
 | 0007 | `capset` with every set empty returns 0 | `EPERM` | [#581](https://github.com/sysprog21/elfuse/issues/581) |
-| 0008 | `FUTEX_WAKE` wakes a waiter in another process | The waiter sleeps on and the wake returns 0 | [#568](https://github.com/sysprog21/elfuse/issues/568) |
+| 0008 | `FUTEX_WAKE` wakes a waiter in another process | The waiter sleeps on and the wake returns 0. Fixed on `main` since `b72d0279` | [#568](https://github.com/sysprog21/elfuse/issues/568) |
 
 ## Commits that later stages build on
 
@@ -66,4 +66,5 @@ One line for each pull request of this file that is not merged yet.
 
 | pull request | commit |
 |---|---|
-| [#608](https://github.com/sysprog21/elfuse/pull/608) | `6b391cb83f6932ae38edc29b5db5802e66e4c472` (2026-12-22, still in review) |
+| [#649](https://github.com/sysprog21/elfuse/pull/649) | `e3a6317bc7196b601e3d4ab69090ed8e6ebfc564` (2026-12-24, still in review) |
+| [#664](https://github.com/sysprog21/elfuse/pull/664) | `7eb259b5d11fa52270566ecce3d0fce536388520` (2026-12-24, still in review) |

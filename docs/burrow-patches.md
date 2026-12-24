@@ -13,8 +13,8 @@ and, for a pull request, its CI is green.
 
 | patch | status | evidence | pull_request | license |
 |---|---|---|---|---|
-| `0001-itimer-during-poll` | pull request | `tests/test-itimer-real.c`: 10 of 12 cases fail on `main`; 12 of 12 pass with the change and on Linux 6.18.71. It also runs in the QEMU lane. Base-commit checks *pending* | [#664](https://github.com/sysprog21/elfuse/pull/664), open; will also close [#477](https://github.com/sysprog21/elfuse/issues/477) | *pending*: the pull request does not state it yet |
-| `0002-virtio-gpu-render-node` | pull request | `tests/test-render-node.c`: fails on `main`, which has no such device; 120 of 120 checks pass with the change, over a modelled renderer; the 93 checks that need no model pass on Linux 7.3.7. In `QEMU_SKIP`, because the reference VM has no GPU device. Base-commit checks *pending* | [#649](https://github.com/sysprog21/elfuse/pull/649), open; will also close [#648](https://github.com/sysprog21/elfuse/issues/648) | *pending*: the pull request says that no code is copied, but not that the change was written from the Linux behavior test |
+| `0001-itimer-during-poll` | pull request | `tests/test-itimer-real.c`: 10 of 12 cases fail on `main`; 12 of 12 pass with the change and on Linux 6.18.71. It also runs in the QEMU lane. Base-commit checks *pending* | [#664](https://github.com/sysprog21/elfuse/pull/664), open; will also close [#477](https://github.com/sysprog21/elfuse/issues/477) and [#663](https://github.com/sysprog21/elfuse/issues/663) | *pending*: the pull request does not state it yet |
+| `0002-virtio-gpu-render-node` | pull request | `tests/test-render-node.c`: fails on `main`, which has no such device; 138 of 138 checks pass with the change, over a modelled renderer; the 108 checks that need no model pass on Linux 7.3.7. In `QEMU_SKIP`, because the reference VM has no GPU device. Base-commit checks *pending* | [#649](https://github.com/sysprog21/elfuse/pull/649), open; will also close [#648](https://github.com/sysprog21/elfuse/issues/648) | *pending*: the pull request says that no code is copied, but not that the change was written from the Linux behavior test |
 | `0003-semtimedop` | *pending* | *pending* | | *pending* |
 | `0004-futex-monotonic` | *pending* | *pending* | | *pending* |
 | `0005-stage2-retry` | *pending* | *pending* | | *pending* |
@@ -67,5 +67,5 @@ One line for each pull request of this file that is not merged yet.
 
 | pull request | commit |
 |---|---|
-| [#649](https://github.com/sysprog21/elfuse/pull/649) | `e3a6317bc7196b601e3d4ab69090ed8e6ebfc564` (2026-12-24, still in review) |
+| [#649](https://github.com/sysprog21/elfuse/pull/649) | `1fe9acdf3c856eb5aabef0835bfc31322b07d55b` (2026-12-24, still in review) |
 | [#664](https://github.com/sysprog21/elfuse/pull/664) | `7eb259b5d11fa52270566ecce3d0fce536388520` (2026-12-24, still in review) |

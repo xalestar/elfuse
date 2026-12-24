@@ -90,14 +90,14 @@ regex       ("abc123def" =~ /(\d+)/)[0]
             -> 123
 fork        fork, POSIX::_exit(5) in the child, waitpid, "child=" . ($? >> 8)
             -> child=5
-pipe_open   open(my $fh, "-|", "echo", "piped"), read one line, close
+pipe_open   open(my $fh, "-|", "echo", "piped"), read all of it, close
             -> piped
 system      "true=" . system("true")
             -> true=0
 posix       POSIX::floor(3.7) . " " . POSIX::strftime("%Y", gmtime(0))
             -> 3 1970
-alarm       alarm 1, then select for 2 seconds; the handler ran, and not before
-            0.9 seconds
+alarm       alarm 1, then select for 2 seconds; the handler ran after at least
+            0.9 and less than 1.9 seconds
             -> alarm=1
 socketpair  write "sp" to one end of a Unix socket pair, read it from the other
             -> sp

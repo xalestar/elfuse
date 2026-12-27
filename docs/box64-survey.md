@@ -29,8 +29,8 @@ In the lists below, `->` marks the expected output, `\n` in it is a newline, and
 ```
 arith       echo $((100 * (100 + 1) / 2))
             -> 5050
-cmdsub      l=$(seq 1 5 | tr "\n" " ") && echo $l
-            -> 1 2 3 4 5
+cmdsub      l=$(seq 1 5 | tr "\n" " ") && printf "%s\n" "$l"
+            -> 1 2 3 4 5, and a space at the end
 trap        trap "echo got-usr1" USR1; kill -USR1 $$; echo after
             -> got-usr1\nafter
 subshell    ( exit 7 ); echo sub=$?
@@ -42,8 +42,8 @@ heredoc     wc -c, reading a here document that holds "heredoc text"
             -> 13
 arrays      a=(a b c); declare -A m=([k]=v); echo "${a[*]} ${#a[@]} ${m[k]}"
             -> a b c 3 v
-pipesort    printf "b\na\nc\n" | sort | sed -n 1p
-            -> a
+pipesort    printf "b\na\nc\n" | sort
+            -> a\nb\nc
 procsub     awk "{s+=\$1} END {print s}" <(seq 1 1000) && wait $!
             -> 500500
 readfile    IFS= read -r l < "$tmp/version" && echo "$l"
@@ -96,8 +96,9 @@ system      "true=" . system("true")
             -> true=0
 posix       POSIX::floor(3.7) . " " . POSIX::strftime("%Y", gmtime(0))
             -> 3 1970
-alarm       alarm 1, then select for 2 seconds; the handler ran after at least
-            0.9 and less than 1.9 seconds
+alarm       alarm 1, then select for 2 seconds; the handler, set with
+            sigaction, ran after at least 0.9 seconds, and the select ended
+            before 1.9 seconds
             -> alarm=1
 socketpair  write "sp" to one end of a Unix socket pair, read it from the other
             -> sp
@@ -119,9 +120,9 @@ file-db     insert 1, 2, 3 into a database file; a second sqlite3 reads it
             -> 1\n2\n3
 rollback    in that file: begin; insert 4; count; rollback; count
             -> 4\n3
-wal         pragma journal_mode=wal, insert 1, 2; a second sqlite3 prints the
-            journal mode and the rows
-            -> wal\nwal\n1\n2
+wal         pragma journal_mode=wal, insert 1, 2 and keep the file open; a
+            second sqlite3 prints the rows and inserts 3; the first one counts
+            -> wal open\n1\n2\ncount 3
 json        select json_extract('{"a":[1,2]}', '$.a[1]')
             -> 2
 ```

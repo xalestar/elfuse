@@ -40,11 +40,11 @@ virglrenderer of the table, where the stock build brings its own.
 
 ## GPU device in the guest
 
-The render node `/dev/dri/renderD128` is built and in review as
-[#649](https://github.com/sysprog21/elfuse/pull/649). It is not on elfuse
-`main` yet. It forwards the guest's requests over the vtest socket to
-virglrenderer, which runs in a process of its own. Without the node, Venus opens
-that socket itself (`VN_DEBUG=vtest`).
+The render node `/dev/dri/renderD128` is on elfuse `main` since `22be4209`,
+merged on 2026-12-28 as
+[#649](https://github.com/sysprog21/elfuse/pull/649). It forwards the guest's
+requests over the vtest socket to virglrenderer, which runs in a process of its
+own. Without the node, Venus opens that socket itself (`VN_DEBUG=vtest`).
 
 ## Presenter
 

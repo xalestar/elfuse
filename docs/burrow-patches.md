@@ -13,8 +13,8 @@ and, for a pull request, its CI is green.
 
 | patch | status | evidence | pull_request | license |
 |---|---|---|---|---|
-| `0001-itimer-during-poll` | pull request | `tests/test-itimer-real.c`: 11 of 14 cases fail on `main` `b72d0279`; 14 of 14 pass with the change and on Linux 6.18.71. It also runs in the QEMU lane. Base-commit checks *pending* | [#664](https://github.com/sysprog21/elfuse/pull/664), open; will also close [#477](https://github.com/sysprog21/elfuse/issues/477) and [#663](https://github.com/sysprog21/elfuse/issues/663) | *pending*: the pull request does not state it yet |
-| `0002-virtio-gpu-render-node` | pull request | `tests/test-render-node.c`: fails on `main`, which has no such device; 182 of 182 checks pass with the change, over a modelled renderer; the 126 checks that need no model pass on Linux 7.3.7. In `QEMU_SKIP`, because the reference VM has no GPU device. Base-commit checks *pending* | [#649](https://github.com/sysprog21/elfuse/pull/649), open; will also close [#648](https://github.com/sysprog21/elfuse/issues/648) and [#669](https://github.com/sysprog21/elfuse/issues/669) | *pending*: the pull request says that no code is copied, but not that the change was written from the Linux behavior test |
+| `0001-itimer-during-poll` | pull request | `tests/test-itimer-real.c`: 12 of 18 cases fail on `main` `aeb0f199`; 18 of 18 pass with the change and on Linux 6.18.71. It also runs in the QEMU lane. Base-commit checks *pending* | [#664](https://github.com/sysprog21/elfuse/pull/664), open; will also close [#477](https://github.com/sysprog21/elfuse/issues/477) and [#663](https://github.com/sysprog21/elfuse/issues/663) | *pending*: the pull request does not state it yet |
+| `0002-virtio-gpu-render-node` | pull request | `tests/test-render-node.c`: fails on `main` before the change, which has no such device; 185 of 185 checks pass with it, over a modelled renderer; the 126 checks that need no model pass on Linux 7.3.7. In `QEMU_SKIP`, because the reference VM has no GPU device. Base-commit checks *pending* | [#649](https://github.com/sysprog21/elfuse/pull/649), merged 2026-12-28 as `22be4209`; also closed [#648](https://github.com/sysprog21/elfuse/issues/648) and [#669](https://github.com/sysprog21/elfuse/issues/669) | *pending*: the pull request says that no code is copied, but not that the change was written from the Linux behavior test |
 | `0003-semtimedop` | *pending* | *pending* | | *pending* |
 | `0004-futex-monotonic` | *pending* | *pending* | | *pending* |
 | `0005-stage2-retry` | *pending* | *pending* | | *pending* |
@@ -52,7 +52,7 @@ result table asks for.
 | patch | Linux | elfuse | issue |
 |---|---|---|---|
 | 0001 | An expired `ITIMER_REAL` ends a wait with `EINTR` | The wait goes on. Measured again on `f97be36` for `select`, `pselect`, `poll`, `nanosleep` and `epoll_wait`, against Linux 6.18.67 | [#477](https://github.com/sysprog21/elfuse/issues/477) |
-| 0002 | A virtio-gpu render node, `/dev/dri/renderD128`, answers Mesa's Venus driver | No such device. This program did not compare it, because the reference VM has no GPU device | [#648](https://github.com/sysprog21/elfuse/issues/648) |
+| 0002 | A virtio-gpu render node, `/dev/dri/renderD128`, answers Mesa's Venus driver | No such device. This program did not compare it, because the reference VM has no GPU device. Added on `main` in `22be4209` | [#648](https://github.com/sysprog21/elfuse/issues/648) |
 | 0003 | `semtimedop` gives up with `EAGAIN` at its timeout | `ENOSYS` | none of its own |
 | 0004 | `FUTEX_WAIT_BITSET` reads its deadline on `CLOCK_MONOTONIC` unless `FUTEX_CLOCK_REALTIME` is set | A monotonic deadline 300 ms ahead times out at once | [#417](https://github.com/sysprog21/elfuse/issues/417) |
 | 0005 | No thread loses its memory while another thread maps a file | Not reproduced by this program. The issue reproduces it with a Go workload | [#495](https://github.com/sysprog21/elfuse/issues/495) |
@@ -67,5 +67,4 @@ One line for each pull request of this file that is not merged yet.
 
 | pull request | commit |
 |---|---|
-| [#649](https://github.com/sysprog21/elfuse/pull/649) | `1e6d44885f19ce6e6d60d2a7e516c06a1d87d351` (2026-12-27, still in review) |
-| [#664](https://github.com/sysprog21/elfuse/pull/664) | `2eca0fa5be07995f8b31d5a242ccd62182b16312` (2026-12-25, still in review) |
+| [#664](https://github.com/sysprog21/elfuse/pull/664) | `cdceec7a08fac10f7aa0e072e344897f8f481399` (2026-12-27, still in review) |

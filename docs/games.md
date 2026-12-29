@@ -13,8 +13,9 @@ marked *pending* is not known yet. No value here is an estimate.
 
 ## Games
 
-*Pending: no game is chosen yet.* The set needs at least one native Linux Arm64
-game and at least one Linux x86-64 game, agreed with the instructor.
+The games are SuperTuxKart 1.5 (Arm64 and x86-64) and vkQuake 1.34.1 (x86-64).
+*Pending: their rows in the table.* The set needs at least one native Linux Arm64
+game and at least one Linux x86-64 game.
 
 | game | architecture | distribution | app_id | build_id | graphics_api | launch_command | scene | steam_client | container | frame_cap |
 |---|---|---|---|---|---|---|---|---|---|---|

@@ -67,4 +67,4 @@ One line for each pull request of this file that is not merged yet.
 
 | pull request | commit |
 |---|---|
-| [#664](https://github.com/sysprog21/elfuse/pull/664) | `cdceec7a08fac10f7aa0e072e344897f8f481399` (2026-12-27, still in review) |
+| [#664](https://github.com/sysprog21/elfuse/pull/664) | `c5402480d582ea8824065e4415ec90824a22e711` (2026-12-28, still in review) |

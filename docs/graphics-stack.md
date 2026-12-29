@@ -51,7 +51,7 @@ own. Without the node, Venus opens that socket itself (`VN_DEBUG=vtest`).
 | Field | Value |
 |---|---|
 | Presenter | Wilco, a Wayland compositor that runs on the Mac and shows guest frames in a native macOS window |
-| Source location | *pending* |
+| Source location | the private repository `sysprog21/wilco`, branch `uncapped`, revision `43ae2a2300ab6492ccff12271de1b75a99efbfbe` |
 | Guest frame source | the guest's Wayland surfaces; a frame arrives as a memory handle over `zwp_linux_dmabuf_v1` |
 
 ## Results

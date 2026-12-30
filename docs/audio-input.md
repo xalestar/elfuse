@@ -43,9 +43,10 @@ Measured on 2026-12-24 on an Apple M5 Pro with macOS 27.3 and Debian's arm64
   straight to a file, a stall of the Mac's disk makes it late with the next
   samples. Of 15 tone runs with the log written straight to a file, 10 had 1 to
   10 underruns. The 5 tone runs through the pipe had none.
-- The order check needs a clock fix that comes with the sound device. Without
-  it, the guest's `CLOCK_MONOTONIC` ran up to 4.7 microseconds ahead of the
-  host's, and 33 of 100 rows failed the check.
+- The order check needs a clock fix, on `main` since `c5089d52`
+  ([#657](https://github.com/sysprog21/elfuse/pull/657)). Without it, the
+  guest's `CLOCK_MONOTONIC` ran up to 4.7 microseconds ahead of the host's, and
+  33 of 100 rows failed the check.
 
 ## Controllers
 

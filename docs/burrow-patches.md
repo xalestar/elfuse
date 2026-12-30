@@ -13,7 +13,7 @@ and, for a pull request, its CI is green.
 
 | patch | status | evidence | pull_request | license |
 |---|---|---|---|---|
-| `0001-itimer-during-poll` | pull request | `tests/test-itimer-real.c`: 12 of 18 cases fail on `main` `aeb0f199`; 18 of 18 pass with the change and on Linux 6.18.71. It also runs in the QEMU lane. Base-commit checks *pending* | [#664](https://github.com/sysprog21/elfuse/pull/664), open; will also close [#477](https://github.com/sysprog21/elfuse/issues/477) and [#663](https://github.com/sysprog21/elfuse/issues/663) | *pending*: the pull request does not state it yet |
+| `0001-itimer-during-poll` | pull request | `tests/test-itimer-real.c`: 16 of 25 cases fail on `main` `aeb0f199`; 25 of 25 pass with the change and on Linux 6.18.71. It also runs in the QEMU lane. Base-commit checks *pending* | [#664](https://github.com/sysprog21/elfuse/pull/664), open; will also close [#477](https://github.com/sysprog21/elfuse/issues/477) and [#663](https://github.com/sysprog21/elfuse/issues/663) | *pending*: the pull request does not state it yet |
 | `0002-virtio-gpu-render-node` | pull request | `tests/test-render-node.c`: fails on `main` before the change, which has no such device; 185 of 185 checks pass with it, over a modelled renderer; the 126 checks that need no model pass on Linux 7.3.7. In `QEMU_SKIP`, because the reference VM has no GPU device. Base-commit checks *pending* | [#649](https://github.com/sysprog21/elfuse/pull/649), merged 2026-12-28 as `22be4209`; also closed [#648](https://github.com/sysprog21/elfuse/issues/648) and [#669](https://github.com/sysprog21/elfuse/issues/669) | *pending*: the pull request says that no code is copied, but not that the change was written from the Linux behavior test |
 | `0003-semtimedop` | *pending* | *pending* | | *pending* |
 | `0004-futex-monotonic` | *pending* | *pending* | | *pending* |
@@ -67,4 +67,4 @@ One line for each pull request of this file that is not merged yet.
 
 | pull request | commit |
 |---|---|
-| [#664](https://github.com/sysprog21/elfuse/pull/664) | `c5402480d582ea8824065e4415ec90824a22e711` (2026-12-28, still in review) |
+| [#664](https://github.com/sysprog21/elfuse/pull/664) | `cd1023a0297e9fea13c4efa88871e04549a96ce2` (2026-12-30, still in review) |

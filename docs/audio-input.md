@@ -1,7 +1,8 @@
 # Audio and input
 
 How guest sound reaches Core Audio, and how a controller on the Mac reaches the
-guest. The sound device is built and measured, and is not on elfuse `main` yet.
+guest. The sound device is built and measured, and is not on elfuse `main` yet
+([#700](https://github.com/sysprog21/elfuse/pull/700) is open).
 The controller device is not built. A field marked *pending* is not known yet.
 
 ## Audio

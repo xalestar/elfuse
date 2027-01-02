@@ -231,22 +231,33 @@ all of its symbols there, and `sha256sum` and python's `ssl` fail (run
 
 The script installs v0.4.4 plus one commit by default, although the spec's
 default is Debian's 0.4.3, which `--debian-box64` gives. 0.4.3 blocks none of the
-seven work items. The two versions differ in one survey step:
+seven work items. The two versions differ in one survey step, and both run both
+games:
 
 | Command | 0.4.3 | v0.4.4 |
 |---|---|---|
 | `gcc -static -o hs h.c && ./hs` (the survey's gcc `static` step), elfuse `b4b89fcb` | exit status 128 | prints `hello from gcc` |
-| The start of the chosen x86-64 game | *pending* | *pending* |
+| The start of SuperTuxKart x86-64 | starts, plays its scene, exit status 0 | starts, plays its scene, exit status 0 |
+| The start of vkQuake x86-64 | starts, plays its scene, exit status 0 | starts, plays its scene, exit status 0 |
 
 The `static` step gives the same two results on Linux, so it is a fault of box64
 0.4.3 and not of elfuse.
 
+The games ran with the commands of [games.md](games.md), off screen and without
+sound, in their own guest roots and not in the one of the script: on 0.4.3 on
+2026-12-29, with the same binary as the Debian package above, and on v0.4.4 on
+2026-12-23, with a local build that has the commit below. SuperTuxKart ran
+with `BOX64_EMULATED_LIBS=libz.so.1` on both. One more vkQuake run of 2026-12-23
+crashed, which [#650](https://github.com/sysprog21/elfuse/pull/650) fixed in
+elfuse.
+
 | Commit on top of v0.4.4 (`2f130fab1d6e1a4ee8a71dc60cfdfcc839ad192a`) | Why | Upstream |
 |---|---|---|
-| `37741c845d7c4e0a03805f6b165a3a82ddd643ff` | Stops box64 from starting itself without end when it runs `lscpu` in a sysroot whose `/bin/sh` is an x86-64 program | on `main`, [#4914](https://github.com/ptitSeb/box64/pull/4914) |
+| `37741c845d7c4e0a03805f6b165a3a82ddd643ff` | Stops box64 from starting itself without end when x86-64 programs start box64 automatically: box64 runs `lscpu` through `/bin/sh`, here an x86-64 program | on `main`, [#4914](https://github.com/ptitSeb/box64/pull/4914) |
 
-0.4.3 has the same fault, so the automatic start needs this commit on either
-version. When a box64 release holds it, the sysroot moves to that release.
+Started by hand, neither version does this. 0.4.3 has the same code, so the
+automatic start needs this commit on either version. When a box64 release holds
+it, the sysroot moves to that release.
 
 The build is the release
 [v0.4.4-elfuse1](https://github.com/xalestar/box64/releases/tag/v0.4.4-elfuse1)

@@ -129,8 +129,8 @@ json        select json_extract('{"a":[1,2]}', '$.a[1]')
 
 ## python
 
-*Pending:* one step has to become a subprocess pipeline, which the survey does
-not have. The count stays 14.
+The `pipeline` step replaces the first survey's `subprocess`, which ran one
+`echo`.
 
 ```
 json         json.dumps({"a": [1, 2]})
@@ -143,8 +143,9 @@ sqlite3      insert 0 to 999 into a table in memory; select sum(x)
              -> 499500
 threads      8 threads, each adds 1 to a counter 20000 times under a lock
              -> 160000
-subprocess   subprocess.run(["echo", "sub"], capture_output=True, text=True)
-             -> sub
+pipeline     Popen(["seq", "1", "1000"]) into Popen(["sort", "-rn"]); the first
+             line, the last line, the line count and both exit statuses
+             -> ('1000', '1', 1000, 0, 0)
 fork         os.fork, os._exit(9) in the child, os.waitpid
              -> 9
 mp-pool      multiprocessing.Pool(4), sum(p.map(abs, range(-100, 100)))
@@ -168,8 +169,9 @@ socketpair   send b"x" through socket.socketpair()
 
 Run without `--user`, in a new repository in `/tmp/repo`.
 
-*Pending:* the steps have to cover `checkout` and a check of the checked-out
-content, which the survey does not have. The count stays 8.
+The `checkout` step replaces the first survey's `log-pipe`, which sorted the
+commit subjects; `commit2` still pipes `git log`. `f1` holds `1` in the first
+commit and `1\nx` in the second.
 
 ```
 init        git init -q .
@@ -187,8 +189,9 @@ gc          git gc -q && git count-objects -v | grep -c "^count"
             -> 1
 clone       git clone -q /tmp/repo /tmp/repo2 && ls /tmp/repo2 | wc -l
             -> 30
-log-pipe    git log --format=%s | sort | tr "\n" " "
-            -> c1 c2
+checkout    git checkout -q -b old HEAD~1 && cat f1 && git checkout -q - &&
+            cat f1
+            -> 1\n1\nx
 ```
 
 ## gcc
@@ -203,7 +206,7 @@ pthread     gcc -O2 -pthread -o th th.c && ./th
 static      gcc -static -o hs h.c && ./hs
             -> hello from gcc
 preprocess  gcc -E h.c | wc -l
-            -> 840, with the headers of the survey sysroot
+            -> 840, with the headers of the sysroot in box64-sysroot.md
 objdump     objdump -d h | grep -c "<main>:"
             -> 1
 ```

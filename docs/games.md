@@ -83,23 +83,22 @@ level. `-condebug` makes vkQuake write its console line by line to
 | Check | Result |
 |---|---|
 | The x86-64 games together load `libvulkan.so.1`, `libSDL2-2.0.so.0` and `libasound.so.2` from their own x86-64 code | Yes, in the box64 traces of the `vm` runs. SuperTuxKart loads `libSDL2-2.0.so.0` and `libasound.so.2`; vkQuake loads `libvulkan.so.1` and `libSDL2-2.0.so.0` |
-| Starts and replays its scene in the `vm` configuration (`results/games/<game>/vm-launch.log`) | Yes, all three, exit status 0 (2026-12-22, krunkit 1.3.2, guest Mesa 26.2.8-2). These launches used the games' default graphics settings |
+| Starts and replays its scene in the `vm` configuration (`results/games/<game>/vm-launch.log`) | Yes, all three, exit status 0 (2027-01-02, krunkit 1.3.2 with the libkrun of [graphics-stack.md](graphics-stack.md), guest Mesa 26.2.8-2, the lowest graphics settings) |
 | First failing system call under elfuse (`results/games/<game>/elfuse-launch.log`), and no need for `CLONE_NEW*`, `unshare` or `pivot_root` | All three replay the whole scene, exit status 0. One of the first three vkQuake runs crashed; [#650](https://github.com/sysprog21/elfuse/pull/650), merged on 2026-12-27, fixes the cause. The first failing call opens the optional file `/etc/ld.so.preload` (`ENOENT`). The first one that is about elfuse is `madvise` with `MADV_GUARD_INSTALL` (`EINVAL`); the C library then uses `mprotect`. No call to `unshare` or `pivot_root`, and no `CLONE_NEW*` flag in the traced `clone` calls. The trace does not print the flags of `clone3`, but no `clone3` call was refused |
 | Frame cap with vertical sync and the in-game limiter off, under elfuse, in a visible window on a 120 Hz screen | None. Frames in each second of a scene part of 22 to 25 s (2026-12-30): SuperTuxKart arm64 810 to 1370, SuperTuxKart x86-64 545 to 905, vkQuake 1328 to 1505. The median is within 3% of the same part in a hidden window, and no game's frame times stay at one value |
 | The x86-64 games under Rosetta instead of box64 (`results/games/<game>/elfuse-launch-rosetta.log`) | Neither runs. `vkCreateInstance` fails, because `mmap` of the render node gives `ENOMEM`; this is a known limit. Both x86-64 games are therefore measured under box64 |
 
 ## The `vm` configuration
 
-*Pending: not final.* The middle column is what a first test of the VM used on
-2026-12-22, with a test scene and not a chosen game.
+The values of the measured runs, read from the VM on 2027-01-02.
 
-| Field | First test | For the measurements |
-|---|---|---|
-| krunkit | 1.3.2 | *pending* |
-| guest kernel | 7.3.7 | *pending* |
-| guest Mesa | Debian 26.2.8-2 | *pending* |
-| vCPUs | 8 | *pending* |
-| memory | 8192 MiB | *pending* |
+| Field | Value |
+|---|---|
+| krunkit | 1.3.2, with libkrun 1.19.8 rebuilt as [graphics-stack.md](graphics-stack.md) says |
+| guest kernel | 7.3.7 (Debian `7.3.7+deb14-arm64`) |
+| guest Mesa | Debian 26.2.8-2 |
+| vCPUs | 8 |
+| memory | 8192 MiB |
 
 Mesa, virglrenderer and the host Vulkan driver have to be the revisions in
 [graphics-stack.md](graphics-stack.md).
